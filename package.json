@@ -1,0 +1,24 @@
+{
+  "name": "bisik-vision-agent",
+  "version": "1.0.0",
+  "description": "Proactive on-device screen-vision companion powered by QVAC VisionPsy2-850M — reads shared meeting slides offline with 0 ms answer-path overhead and cross-checks metrics against local documents.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "eval": "node scripts/eval-visionpsy.mjs",
+    "test": "node --test tests/agent.test.mjs"
+  },
+  "keywords": [
+    "visionpsy2",
+    "qvac",
+    "local-ai",
+    "vlm",
+    "screen-vision",
+    "privacy-first",
+    "bisik"
+  ]
+}

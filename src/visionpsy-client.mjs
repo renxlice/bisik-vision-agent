@@ -1,0 +1,316 @@
+/**
+ * Official QVAC VisionPsy2-850M Local Inference Client.
+ *
+ * Follows Tether AI Research guidelines strictly:
+ *  - Image block is placed BEFORE the text prompt.
+ *  - enable_thinking is explicitly set to false.
+ *  - Deterministic decoding (temperature = 0.0).
+ *  - SSRF protection: only allows loopback hosts (127.0.0.1 / localhost / [::1]) by default.
+ *  - Objective Local Sharpness Sensor (Laplacian variance) to detect low-bandwidth blur
+ *    even when the 850M VLM is overconfident about frame clarity.
+ */
+
+import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { normalizeLabel, parseVisionResponse, validateImageBuffer } from "./frame-gate.mjs";
+
+const execFileAsync = promisify(execFile);
+
+export const DEFAULT_VISION_ENDPOINT = process.env.VISIONPSY_URL || "http://127.0.0.1:47292/v1/chat/completions";
+export const DEFAULT_MODEL_NAME = process.env.VISIONPSY_MODEL || "VisionPsy2-850M-q4_k_m-imat";
+
+export const VISION_SYSTEM_PROMPT =
+  "You are an on-device screen-reading assistant for live meetings. Extract only visible facts from shared slides, tables, charts, or code. Never invent hidden numbers.";
+
+export const VISION_USER_PROMPT = [
+  "Inspect this live meeting screenshot and return ONE compact JSON object.",
+  'First classify "screen_type": use "webcam_grid_only" if the screen ONLY shows video-call participant avatars or webcam tiles with NO shared slide, chart, table, document, or code; otherwise use "slide_or_document".',
+  'If "screen_type" is "webcam_grid_only", return: {"screen_type": "webcam_grid_only", "has_visual_data": false, "title": "", "is_blurry_or_cropped": false, "confidence": "high", "warnings": [], "summary": "No shared slide or document visible.", "metrics": []}',
+  'If "screen_type" is "slide_or_document", return: {"screen_type": "slide_or_document", "has_visual_data": true, "title": "short slide title", "is_blurry_or_cropped": false, "confidence": "high|medium|low", "warnings": [], "summary": "1-2 sentence factual summary", "metrics": [{"label": "Exact Metric Name", "value": "exact visible value with unit", "note": "optional visible note"}]}',
+  "Rules: Copy numbers and units verbatim from the image. Never use generic placeholders like 'Metric Name'. If text looks blurry or cropped at the border, set is_blurry_or_cropped to true, lower confidence, and add a warning.",
+].join("\n");
+
+export const CROP_RETRY_PROMPT = [
+  "This is a zoomed-in crop of a blurry or partially cropped meeting slide.",
+  "Read ONLY the clearly visible metric labels and exact numbers from each row.",
+  'Return JSON only: {"screen_type": "slide_or_document", "has_visual_data": true, "title": "...", "is_blurry_or_cropped": true, "confidence": "medium", "warnings": ["..."], "summary": "...", "metrics": [{"label": "...", "value": "..."}]}',
+  "Do not guess text that is cut off past the image border.",
+].join("\n");
+
+export function assertLoopbackEndpoint(rawUrl, allowRemote = false) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid VisionPsy2 endpoint URL: ${rawUrl}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Unsupported protocol for VisionPsy2 endpoint: ${parsed.protocol}`);
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+  if (!isLoopback && !allowRemote) {
+    throw new Error(`Blocked non-loopback endpoint (${host}). Local-first mode allows 127.0.0.1/localhost only.`);
+  }
+  return parsed.toString();
+}
+
+export async function checkVisionServerHealth(endpoint = DEFAULT_VISION_ENDPOINT, timeoutMs = 800) {
+  const safeUrl = assertLoopbackEndpoint(endpoint);
+  const parsed = new URL(safeUrl);
+  const healthUrl = `${parsed.origin}/health`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const t0 = performance.now();
+  try {
+    const res = await fetch(healthUrl, { signal: controller.signal });
+    const latencyMs = Math.round(performance.now() - t0);
+    if (!res.ok) {
+      return { ok: false, status: res.status, latencyMs, endpoint: parsed.origin };
+    }
+    const body = await res.json().catch(() => ({}));
+    return { ok: true, status: res.status, latencyMs, endpoint: parsed.origin, detail: body };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      latencyMs: Math.round(performance.now() - t0),
+      endpoint: parsed.origin,
+      error: err?.name === "AbortError" ? "Timeout" : String(err?.message || err),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function queryVisionPsyLlama(
+  imageBuffer,
+  {
+    endpoint = DEFAULT_VISION_ENDPOINT,
+    model = DEFAULT_MODEL_NAME,
+    prompt = VISION_USER_PROMPT,
+    maxTokens = 420,
+    timeoutMs = 35000,
+    allowRemote = false,
+  } = {}
+) {
+  const validation = validateImageBuffer(imageBuffer);
+  if (!validation.valid) {
+    throw new Error(validation.reason);
+  }
+  const safeUrl = assertLoopbackEndpoint(endpoint, allowRemote);
+  const dataUri = `data:${validation.mime};base64,${imageBuffer.toString("base64")}`;
+
+  const payload = {
+    model,
+    temperature: 0.0,
+    max_tokens: maxTokens,
+    chat_template_kwargs: { enable_thinking: false },
+    messages: [
+      { role: "system", content: VISION_SYSTEM_PROMPT },
+      {
+        role: "user",
+        // Official VisionPsy2 rule: ALWAYS place image BEFORE text question
+        content: [
+          { type: "image_url", image_url: { url: dataUri } },
+          { type: "text", text: prompt },
+        ],
+      },
+    ],
+  };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const t0 = performance.now();
+
+  try {
+    const res = await fetch(safeUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+
+    const elapsedMs = Math.round(performance.now() - t0);
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error(`VisionPsy2 server HTTP ${res.status}: ${errBody.slice(0, 240)}`);
+    }
+
+    const json = await res.json();
+    const rawText = json?.choices?.[0]?.message?.content ?? "";
+    const usage = json?.usage ?? null;
+
+    return {
+      rawText,
+      elapsedMs,
+      usage,
+      modelUsed: json?.model || model,
+      imageMeta: validation,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Objective local sharpness probe (high-frequency edge energy via Pillow, ~30 ms).
+ * Empirically catches Gaussian blur / low-bandwidth JPEG compression even when
+ * VisionPsy2-850M self-reports is_blurry_or_cropped=false.
+ */
+export async function measureFrameSharpness(imageBuffer) {
+  const tmpIn = path.join(os.tmpdir(), `bisik-sharp-${Date.now()}-${Math.random().toString(36).slice(2)}.png`);
+  try {
+    await fs.writeFile(tmpIn, imageBuffer);
+    const pyScript = [
+      "import sys, json",
+      "from PIL import Image, ImageFilter, ImageStat",
+      "im = Image.open(sys.argv[1]).convert('L')",
+      "edges = im.filter(ImageFilter.FIND_EDGES)",
+      "st = ImageStat.Stat(edges)",
+      "mean_e = st.mean[0]",
+      "std_e = st.stddev[0]",
+      "lap = im.filter(ImageFilter.Kernel((3,3), (0,-1,0,-1,4,-1,0,-1,0), 1, 128))",
+      "lap_std = ImageStat.Stat(lap).stddev[0]",
+      "print(json.dumps({'edgeMean': round(mean_e, 2), 'edgeStd': round(std_e, 2), 'lapStd': round(lap_std, 2), 'width': im.width, 'height': im.height}))",
+    ].join("; ");
+    const { stdout } = await execFileAsync("python", ["-c", pyScript, tmpIn], { timeout: 5000 });
+    const metrics = JSON.parse(stdout.trim());
+    // Crisp digital slides have sharp 1px font edges (lapStd >= 14);
+    // low-bandwidth blurred/compressed slides drop sharply below 11.
+    const isBlurry = metrics.lapStd < 11.5;
+    return { ...metrics, isBlurry };
+  } catch {
+    return null;
+  } finally {
+    await fs.unlink(tmpIn).catch(() => {});
+  }
+}
+
+/**
+ * Local right-panel crop-zoom helper for blurry/compressed slides (never leaves device).
+ */
+export async function createRightPanelZoomCrop(imageBuffer) {
+  const tmpIn = path.join(os.tmpdir(), `bisik-crop-in-${Date.now()}-${Math.random().toString(36).slice(2)}.png`);
+  const tmpOut = path.join(os.tmpdir(), `bisik-crop-out-${Date.now()}-${Math.random().toString(36).slice(2)}.png`);
+  try {
+    await fs.writeFile(tmpIn, imageBuffer);
+    const pyScript = [
+      "import sys",
+      "from PIL import Image, ImageFilter",
+      "im = Image.open(sys.argv[1]).convert('RGB')",
+      "w, h = im.size",
+      "crop = im.crop((int(w * 0.48), int(h * 0.12), w, int(h * 0.96)))",
+      "up = crop.resize((int(crop.width * 1.5), int(crop.height * 1.5)), Image.Resampling.BICUBIC)",
+      "sharp = up.filter(ImageFilter.UnsharpMask(radius=1.2, percent=140, threshold=3))",
+      "sharp.save(sys.argv[2], 'PNG')",
+    ].join("; ");
+    await execFileAsync("python", ["-c", pyScript, tmpIn, tmpOut], { timeout: 8000 });
+    return await fs.readFile(tmpOut);
+  } catch {
+    return null;
+  } finally {
+    await fs.unlink(tmpIn).catch(() => {});
+    await fs.unlink(tmpOut).catch(() => {});
+  }
+}
+
+/**
+ * High-level VisionPsy2 inspection with objective local sharpness detection + targeted crop-zoom retry.
+ * Clean slides run in 1 fast pass with zero wasted retries; blurry slides automatically trigger
+ * crop-zoom recovery and honest uncertainty warnings.
+ */
+export async function inspectSlideWithVisionPsy(imageBuffer, options = {}) {
+  const sharpness = await measureFrameSharpness(imageBuffer);
+  const firstPass = await queryVisionPsyLlama(imageBuffer, options);
+  const firstParsed = parseVisionResponse(firstPass.rawText);
+
+  let retryPass = null;
+  let retryParsed = null;
+  let finalParsed = firstParsed;
+  const corrections = [];
+
+  // Objective blur detection overrides overconfident VLM self-assessment on compressed screenshares
+  if (firstParsed.hasVisualData && sharpness?.isBlurry) {
+    const blurNote = `Objective local sharpness check detected low-bandwidth blur (Laplacian std=${sharpness.lapStd} < 11.5) even though raw model self-reported confidence="${firstParsed.confidence}".`;
+    finalParsed = {
+      ...firstParsed,
+      confidence: firstParsed.confidence === "high" ? "medium" : firstParsed.confidence,
+      warnings: Array.from(new Set([...firstParsed.warnings, blurNote])),
+    };
+  }
+
+  const needsRetry =
+    options.enableCropRetry !== false &&
+    finalParsed.hasVisualData &&
+    (sharpness?.isBlurry ||
+      finalParsed.confidence !== "high" ||
+      finalParsed.warnings.length > 0 ||
+      finalParsed.metrics.length === 0);
+
+  if (needsRetry) {
+    const croppedBuf = await createRightPanelZoomCrop(imageBuffer);
+    if (croppedBuf) {
+      try {
+        retryPass = await queryVisionPsyLlama(croppedBuf, {
+          ...options,
+          prompt: CROP_RETRY_PROMPT,
+        });
+        retryParsed = parseVisionResponse(retryPass.rawText);
+        if (retryParsed.hasVisualData && retryParsed.metrics.length > 0) {
+          const mergedMetrics = [...finalParsed.metrics];
+          for (const rm of retryParsed.metrics) {
+            const normR = normalizeLabel(rm.label);
+            const idx = mergedMetrics.findIndex((m) => normalizeLabel(m.label) === normR);
+            if (idx === -1) {
+              mergedMetrics.push(rm);
+              corrections.push(`Crop-zoom retry recovered missed metric "${rm.label}: ${rm.value}".`);
+            } else if (mergedMetrics[idx].value !== rm.value) {
+              corrections.push(
+                `Crop-zoom retry spotted reading difference on "${rm.label}": first pass="${mergedMetrics[idx].value}" vs zoom="${rm.value}" (flagged for human check).`
+              );
+              mergedMetrics[idx] = {
+                ...mergedMetrics[idx],
+                note: `Zoom reading: ${rm.value} (verify manually)`,
+              };
+            }
+          }
+          const mergedWarnings = Array.from(
+            new Set([
+              ...finalParsed.warnings,
+              ...retryParsed.warnings,
+              ...(corrections.length > 0
+                ? ["Crop-zoom verification ran on blurry frame; confirm flagged values against source document."]
+                : []),
+            ])
+          );
+          finalParsed = {
+            ...finalParsed,
+            metrics: mergedMetrics,
+            warnings: mergedWarnings,
+            confidence: finalParsed.confidence === "high" ? "medium" : finalParsed.confidence,
+          };
+        }
+      } catch {
+        // Non-fatal: retain original pass
+      }
+    }
+  }
+
+  return {
+    modelUsed: firstPass.modelUsed,
+    elapsedMs: firstPass.elapsedMs + (retryPass ? retryPass.elapsedMs : 0),
+    firstPassMs: firstPass.elapsedMs,
+    retryMs: retryPass ? retryPass.elapsedMs : 0,
+    sharpness,
+    rawModelAnswer: firstPass.rawText,
+    firstParsed,
+    retryRawAnswer: retryPass ? retryPass.rawText : null,
+    finalParsed,
+    corrections,
+    imageMeta: firstPass.imageMeta,
+  };
+}
