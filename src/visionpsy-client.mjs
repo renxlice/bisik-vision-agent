@@ -1,26 +1,39 @@
 /**
  * Official QVAC VisionPsy2-850M Local Inference Client.
  *
- * Follows Tether AI Research guidelines strictly:
- *  - Image block is placed BEFORE the text prompt.
- *  - enable_thinking is explicitly set to false.
- *  - Deterministic decoding (temperature = 0.0).
- *  - SSRF protection: only allows loopback hosts (127.0.0.1 / localhost / [::1]) by default.
- *  - Objective Local Sharpness Sensor (Laplacian variance) to detect low-bandwidth blur
- *    even when the 850M VLM is overconfident about frame clarity.
+ * Hardened & Self-Healing:
+ *  - Image block is placed strictly BEFORE text prompt.
+ *  - enable_thinking is explicitly set to false, temperature = 0.0.
+ *  - Layer 5 SSRF protection: loopback-only allowlist (blocks cloud metadata & IPv4-mapped IPv6).
+ *  - Transient retry with exponential backoff + jitter on network resets / 502 / 503 / 504.
+ *  - Cross-platform Python resolution (BISIK_PYTHON -> python3 -> python -> py -3) with
+ *    0o600 crypto-random temp files and shell:false (zero command-injection risk).
  */
 
 import { execFile } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { normalizeLabel, parseVisionResponse, validateImageBuffer } from "./frame-gate.mjs";
+import { withTransientRetry } from "./resilience.mjs";
+import { assertLoopbackEndpoint } from "./security.mjs";
 
 const execFileAsync = promisify(execFile);
 
-export const DEFAULT_VISION_ENDPOINT = process.env.VISIONPSY_URL || "http://127.0.0.1:47292/v1/chat/completions";
-export const DEFAULT_MODEL_NAME = process.env.VISIONPSY_MODEL || "VisionPsy2-850M-q4_k_m-imat";
+export { assertLoopbackEndpoint };
+
+export const DEFAULT_VISION_ENDPOINT =
+  process.env.VISIONPSY_URL || "http://127.0.0.1:47292/v1/chat/completions";
+export const DEFAULT_MODEL_NAME =
+  process.env.VISIONPSY_MODEL || "VisionPsy2-850M-q4_k_m-imat";
+
+const parsedSharpnessEnv = Number.parseFloat(process.env.BISIK_SHARPNESS_THRESHOLD || "11.5");
+export const SHARPNESS_BLUR_THRESHOLD =
+  Number.isFinite(parsedSharpnessEnv) && parsedSharpnessEnv >= 1 && parsedSharpnessEnv <= 100
+    ? parsedSharpnessEnv
+    : 11.5;
 
 export const VISION_SYSTEM_PROMPT =
   "You are an on-device screen-reading assistant for live meetings. Extract only visible facts from shared slides, tables, charts, or code. Never invent hidden numbers.";
@@ -40,22 +53,37 @@ export const CROP_RETRY_PROMPT = [
   "Do not guess text that is cut off past the image border.",
 ].join("\n");
 
-export function assertLoopbackEndpoint(rawUrl, allowRemote = false) {
-  let parsed;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new Error(`Invalid VisionPsy2 endpoint URL: ${rawUrl}`);
+// Cached cross-platform Python binary probe (never hardcodes a single OS binary name)
+let cachedPythonSpec = undefined;
+async function resolvePythonBinary() {
+  if (cachedPythonSpec !== undefined) return cachedPythonSpec;
+  const candidates = [];
+  if (process.env.BISIK_PYTHON) {
+    candidates.push({ bin: process.env.BISIK_PYTHON, prefixArgs: [] });
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error(`Unsupported protocol for VisionPsy2 endpoint: ${parsed.protocol}`);
+  if (process.platform === "win32") {
+    candidates.push({ bin: "python", prefixArgs: [] });
+    candidates.push({ bin: "py", prefixArgs: ["-3"] });
+    candidates.push({ bin: "python3", prefixArgs: [] });
+  } else {
+    candidates.push({ bin: "python3", prefixArgs: [] });
+    candidates.push({ bin: "python", prefixArgs: [] });
   }
-  const host = parsed.hostname.toLowerCase();
-  const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
-  if (!isLoopback && !allowRemote) {
-    throw new Error(`Blocked non-loopback endpoint (${host}). Local-first mode allows 127.0.0.1/localhost only.`);
+
+  for (const cand of candidates) {
+    try {
+      await execFileAsync(cand.bin, [...cand.prefixArgs, "-c", "import PIL"], {
+        timeout: 3000,
+        windowsHide: true,
+      });
+      cachedPythonSpec = cand;
+      return cand;
+    } catch {
+      // Try next candidate
+    }
   }
-  return parsed.toString();
+  cachedPythonSpec = null;
+  return null;
 }
 
 export async function checkVisionServerHealth(endpoint = DEFAULT_VISION_ENDPOINT, timeoutMs = 800) {
@@ -79,7 +107,7 @@ export async function checkVisionServerHealth(endpoint = DEFAULT_VISION_ENDPOINT
       status: 0,
       latencyMs: Math.round(performance.now() - t0),
       endpoint: parsed.origin,
-      error: err?.name === "AbortError" ? "Timeout" : String(err?.message || err),
+      error: err?.name === "AbortError" ? "Timeout" : String(err?.message || err).slice(0, 140),
     };
   } finally {
     clearTimeout(timer);
@@ -94,12 +122,15 @@ export async function queryVisionPsyLlama(
     prompt = VISION_USER_PROMPT,
     maxTokens = 420,
     timeoutMs = 35000,
+    maxRetries = 1,
     allowRemote = false,
   } = {}
 ) {
   const validation = validateImageBuffer(imageBuffer);
   if (!validation.valid) {
-    throw new Error(validation.reason);
+    const err = new Error(validation.reason);
+    err.nonRetryable = true;
+    throw err;
   }
   const safeUrl = assertLoopbackEndpoint(endpoint, allowRemote);
   const dataUri = `data:${validation.mime};base64,${imageBuffer.toString("base64")}`;
@@ -122,67 +153,74 @@ export async function queryVisionPsyLlama(
     ],
   };
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const t0 = performance.now();
+  return withTransientRetry(
+    async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const t0 = performance.now();
+      try {
+        const res = await fetch(safeUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
 
-  try {
-    const res = await fetch(safeUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
+        const elapsedMs = Math.round(performance.now() - t0);
+        if (!res.ok) {
+          const errBody = await res.text().catch(() => "");
+          const err = new Error(`VisionPsy2 server HTTP ${res.status}: ${errBody.slice(0, 180)}`);
+          if (res.status >= 400 && res.status < 500) err.nonRetryable = true;
+          throw err;
+        }
 
-    const elapsedMs = Math.round(performance.now() - t0);
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
-      throw new Error(`VisionPsy2 server HTTP ${res.status}: ${errBody.slice(0, 240)}`);
-    }
+        const json = await res.json();
+        const rawText = json?.choices?.[0]?.message?.content ?? "";
+        const usage = json?.usage ?? null;
 
-    const json = await res.json();
-    const rawText = json?.choices?.[0]?.message?.content ?? "";
-    const usage = json?.usage ?? null;
-
-    return {
-      rawText,
-      elapsedMs,
-      usage,
-      modelUsed: json?.model || model,
-      imageMeta: validation,
-    };
-  } finally {
-    clearTimeout(timer);
-  }
+        return {
+          rawText,
+          elapsedMs,
+          usage,
+          modelUsed: json?.model || model,
+          imageMeta: validation,
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    { maxRetries, baseDelayMs: 250, maxDelayMs: 1200 }
+  );
 }
 
 /**
- * Objective local sharpness probe (high-frequency edge energy via Pillow, ~30 ms).
- * Empirically catches Gaussian blur / low-bandwidth JPEG compression even when
- * VisionPsy2-850M self-reports is_blurry_or_cropped=false.
+ * Objective local sharpness probe (Laplacian variance via Pillow, ~30 ms).
+ * Degrades cleanly (returns null) if Pillow is unavailable so inference never breaks.
  */
 export async function measureFrameSharpness(imageBuffer) {
-  const tmpIn = path.join(os.tmpdir(), `bisik-sharp-${Date.now()}-${Math.random().toString(36).slice(2)}.png`);
+  const py = await resolvePythonBinary();
+  if (!py) return null;
+
+  const tmpIn = path.join(os.tmpdir(), `bisik-sharp-${crypto.randomBytes(12).toString("hex")}.img`);
   try {
-    await fs.writeFile(tmpIn, imageBuffer);
+    await fs.writeFile(tmpIn, imageBuffer, { mode: 0o600 });
     const pyScript = [
       "import sys, json",
       "from PIL import Image, ImageFilter, ImageStat",
       "im = Image.open(sys.argv[1]).convert('L')",
       "edges = im.filter(ImageFilter.FIND_EDGES)",
       "st = ImageStat.Stat(edges)",
-      "mean_e = st.mean[0]",
-      "std_e = st.stddev[0]",
       "lap = im.filter(ImageFilter.Kernel((3,3), (0,-1,0,-1,4,-1,0,-1,0), 1, 128))",
       "lap_std = ImageStat.Stat(lap).stddev[0]",
-      "print(json.dumps({'edgeMean': round(mean_e, 2), 'edgeStd': round(std_e, 2), 'lapStd': round(lap_std, 2), 'width': im.width, 'height': im.height}))",
+      "print(json.dumps({'edgeMean': round(st.mean[0], 2), 'edgeStd': round(st.stddev[0], 2), 'lapStd': round(lap_std, 2), 'width': im.width, 'height': im.height}))",
     ].join("; ");
-    const { stdout } = await execFileAsync("python", ["-c", pyScript, tmpIn], { timeout: 5000 });
+    const { stdout } = await execFileAsync(py.bin, [...py.prefixArgs, "-c", pyScript, tmpIn], {
+      timeout: 5000,
+      windowsHide: true,
+    });
     const metrics = JSON.parse(stdout.trim());
-    // Crisp digital slides have sharp 1px font edges (lapStd >= 14);
-    // low-bandwidth blurred/compressed slides drop sharply below 11.
-    const isBlurry = metrics.lapStd < 11.5;
-    return { ...metrics, isBlurry };
+    const isBlurry = metrics.lapStd < SHARPNESS_BLUR_THRESHOLD;
+    return { ...metrics, threshold: SHARPNESS_BLUR_THRESHOLD, isBlurry };
   } catch {
     return null;
   } finally {
@@ -194,10 +232,14 @@ export async function measureFrameSharpness(imageBuffer) {
  * Local right-panel crop-zoom helper for blurry/compressed slides (never leaves device).
  */
 export async function createRightPanelZoomCrop(imageBuffer) {
-  const tmpIn = path.join(os.tmpdir(), `bisik-crop-in-${Date.now()}-${Math.random().toString(36).slice(2)}.png`);
-  const tmpOut = path.join(os.tmpdir(), `bisik-crop-out-${Date.now()}-${Math.random().toString(36).slice(2)}.png`);
+  const py = await resolvePythonBinary();
+  if (!py) return null;
+
+  const rand = crypto.randomBytes(12).toString("hex");
+  const tmpIn = path.join(os.tmpdir(), `bisik-crop-in-${rand}.img`);
+  const tmpOut = path.join(os.tmpdir(), `bisik-crop-out-${rand}.png`);
   try {
-    await fs.writeFile(tmpIn, imageBuffer);
+    await fs.writeFile(tmpIn, imageBuffer, { mode: 0o600 });
     const pyScript = [
       "import sys",
       "from PIL import Image, ImageFilter",
@@ -208,7 +250,10 @@ export async function createRightPanelZoomCrop(imageBuffer) {
       "sharp = up.filter(ImageFilter.UnsharpMask(radius=1.2, percent=140, threshold=3))",
       "sharp.save(sys.argv[2], 'PNG')",
     ].join("; ");
-    await execFileAsync("python", ["-c", pyScript, tmpIn, tmpOut], { timeout: 8000 });
+    await execFileAsync(py.bin, [...py.prefixArgs, "-c", pyScript, tmpIn, tmpOut], {
+      timeout: 8000,
+      windowsHide: true,
+    });
     return await fs.readFile(tmpOut);
   } catch {
     return null;
@@ -220,8 +265,6 @@ export async function createRightPanelZoomCrop(imageBuffer) {
 
 /**
  * High-level VisionPsy2 inspection with objective local sharpness detection + targeted crop-zoom retry.
- * Clean slides run in 1 fast pass with zero wasted retries; blurry slides automatically trigger
- * crop-zoom recovery and honest uncertainty warnings.
  */
 export async function inspectSlideWithVisionPsy(imageBuffer, options = {}) {
   const sharpness = await measureFrameSharpness(imageBuffer);
@@ -233,9 +276,8 @@ export async function inspectSlideWithVisionPsy(imageBuffer, options = {}) {
   let finalParsed = firstParsed;
   const corrections = [];
 
-  // Objective blur detection overrides overconfident VLM self-assessment on compressed screenshares
   if (firstParsed.hasVisualData && sharpness?.isBlurry) {
-    const blurNote = `Objective local sharpness check detected low-bandwidth blur (Laplacian std=${sharpness.lapStd} < 11.5) even though raw model self-reported confidence="${firstParsed.confidence}".`;
+    const blurNote = `Objective local sharpness check detected low-bandwidth blur (Laplacian std=${sharpness.lapStd} < ${SHARPNESS_BLUR_THRESHOLD}) even though raw model self-reported confidence="${firstParsed.confidence}".`;
     finalParsed = {
       ...firstParsed,
       confidence: firstParsed.confidence === "high" ? "medium" : firstParsed.confidence,
@@ -291,11 +333,13 @@ export async function inspectSlideWithVisionPsy(imageBuffer, options = {}) {
             ...finalParsed,
             metrics: mergedMetrics,
             warnings: mergedWarnings,
+            promptInjectionsScrubbed:
+              (finalParsed.promptInjectionsScrubbed || 0) + (retryParsed.promptInjectionsScrubbed || 0),
             confidence: finalParsed.confidence === "high" ? "medium" : finalParsed.confidence,
           };
         }
       } catch {
-        // Non-fatal: retain original pass
+        // Non-fatal: retain original pass cleanly
       }
     }
   }

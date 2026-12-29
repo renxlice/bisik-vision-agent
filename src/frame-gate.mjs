@@ -5,8 +5,11 @@
  */
 
 import crypto from "node:crypto";
+import { safeJsonParse, sanitizeUntrustedVisualText } from "./security.mjs";
 
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB ceiling
+const MAX_RAW_MODEL_TEXT = 128 * 1024; // 128 KB ReDoS safety cap
+const MAX_DOCUMENT_TEXT = 250 * 1024; // 250 KB ReDoS safety cap
 
 const PLACEHOLDER_LABELS = new Set([
   "...",
@@ -100,7 +103,7 @@ export function checkScreenShareGate(meta = {}) {
  * without matching JSON schema keys like `"is_blurry_or_cropped": false`.
  */
 export function parseVisionResponse(rawText) {
-  const cleaned = String(rawText ?? "").trim();
+  const cleaned = String(rawText ?? "").slice(0, MAX_RAW_MODEL_TEXT).trim();
   if (!cleaned) {
     return {
       status: "NO_VISUAL_DATA",
@@ -110,6 +113,7 @@ export function parseVisionResponse(rawText) {
       title: "",
       summary: "",
       metrics: [],
+      promptInjectionsScrubbed: 0,
       rawText: cleaned,
     };
   }
@@ -120,7 +124,7 @@ export function parseVisionResponse(rawText) {
     upper.startsWith("NO_VISUAL_DATA") ||
     /\bNO_VISUAL_DATA\b/.test(upper);
 
-  // Parse JSON block if emitted
+  // Parse JSON block safely (blocks __proto__ / constructor / prototype pollution)
   let parsedJson = null;
   const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenceMatch ? fenceMatch[1].trim() : cleaned;
@@ -128,7 +132,10 @@ export function parseVisionResponse(rawText) {
   const lastBrace = candidate.lastIndexOf("}");
   if (firstBrace !== -1 && lastBrace > firstBrace) {
     try {
-      parsedJson = JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+      const obj = safeJsonParse(candidate.slice(firstBrace, lastBrace + 1));
+      if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+        parsedJson = obj;
+      }
     } catch {
       parsedJson = null;
     }
@@ -152,14 +159,21 @@ export function parseVisionResponse(rawText) {
       proseForChecks
     );
 
-  // Gather structured metrics, discarding schema placeholder keys like "Metric Name"
+  // Gather structured metrics, discarding schema placeholder keys & scrubbing injection payloads
+  let promptInjectionsScrubbed = 0;
+  const scrub = (val, maxLen) => {
+    const s = sanitizeUntrustedVisualText(val, maxLen);
+    if (s.scrubbed) promptInjectionsScrubbed += 1;
+    return s.text;
+  };
+
   const metrics = [];
   const seen = new Set();
   if (parsedJson && Array.isArray(parsedJson.metrics)) {
-    for (const item of parsedJson.metrics) {
+    for (const item of parsedJson.metrics.slice(0, 64)) {
       if (!item || typeof item !== "object") continue;
-      const label = String(item.label ?? item.name ?? item.metric ?? "").trim();
-      const value = String(item.value ?? "").trim();
+      const label = scrub(item.label ?? item.name ?? item.metric ?? "", 120);
+      const value = scrub(item.value ?? "", 64);
       if (!label || !value) continue;
       if (PLACEHOLDER_LABELS.has(label.toLowerCase())) continue;
       const parsedNum = parseNumericValue(value);
@@ -171,7 +185,7 @@ export function parseVisionResponse(rawText) {
           value,
           numeric: parsedNum.numeric,
           unit: parsedNum.unit,
-          note: String(item.note ?? "").trim(),
+          note: scrub(item.note ?? "", 160),
         });
       }
     }
@@ -181,7 +195,11 @@ export function parseVisionResponse(rawText) {
     for (const m of extractMetricPairs(cleaned)) {
       const norm = normalizeLabel(m.label);
       if (!PLACEHOLDER_LABELS.has(m.label.toLowerCase()) && !metrics.some((e) => normalizeLabel(e.label) === norm)) {
-        metrics.push(m);
+        metrics.push({
+          ...m,
+          label: scrub(m.label, 120),
+          value: scrub(m.value, 64),
+        });
       }
     }
   }
@@ -201,6 +219,7 @@ export function parseVisionResponse(rawText) {
       title: "",
       summary: "No presentation slide, table, chart, or readable document detected on screen.",
       metrics: [],
+      promptInjectionsScrubbed,
       rawText: cleaned,
     };
   }
@@ -218,8 +237,8 @@ export function parseVisionResponse(rawText) {
       warnings.push("VisionPsy2 flagged the shared frame as blurry, compressed, or partially cropped.");
     }
     if (Array.isArray(parsedJson.warnings)) {
-      for (const w of parsedJson.warnings) {
-        if (typeof w === "string" && w.trim()) warnings.push(w.trim());
+      for (const w of parsedJson.warnings.slice(0, 12)) {
+        if (typeof w === "string" && w.trim()) warnings.push(scrub(w, 220));
       }
     }
   }
@@ -231,13 +250,16 @@ export function parseVisionResponse(rawText) {
     if (!warnings.some((w) => /blurry|cropped/i.test(w))) warnings.push(msg);
   }
 
-  const title =
+  const title = scrub(
     (parsedJson && typeof parsedJson.title === "string" && parsedJson.title.trim()) ||
-    cleaned.split(/\r?\n/)[0].replace(/^#+\s*/, "").slice(0, 120);
+      cleaned.split(/\r?\n/)[0].replace(/^#+\s*/, ""),
+    120
+  );
 
-  const summary =
-    (parsedJson && typeof parsedJson.summary === "string" && parsedJson.summary.trim()) ||
-    cleaned.slice(0, 360);
+  const summary = scrub(
+    (parsedJson && typeof parsedJson.summary === "string" && parsedJson.summary.trim()) || cleaned,
+    360
+  );
 
   return {
     status: "OK",
@@ -247,6 +269,7 @@ export function parseVisionResponse(rawText) {
     title,
     summary,
     metrics,
+    promptInjectionsScrubbed,
     rawText: cleaned,
   };
 }
@@ -273,8 +296,8 @@ export function normalizeLabel(label) {
 }
 
 export function parseNumericValue(raw) {
-  const str = String(raw ?? "").trim();
-  const match = str.match(/([$€£Rp]*)\s*(-?\d+(?:[.,]\d+)?)\s*(%|ms|s|kg|mb|gb|tb|x|k|m)?/i);
+  const str = String(raw ?? "").slice(0, 80).trim();
+  const match = str.match(/((?:Rp|USD|EUR|GBP|[$€£])?)\s*(-?\d+(?:[.,]\d+)?)\s*(%|ms|s|kg|mb|gb|tb|x|k|m)?/i);
   if (!match) return { numeric: null, unit: "" };
   const prefix = (match[1] ?? "").trim();
   let numStr = match[2];
@@ -291,7 +314,7 @@ export function parseNumericValue(raw) {
 export function extractMetricPairs(text) {
   const results = [];
   const seen = new Set();
-  const lines = String(text ?? "").split(/\r?\n/);
+  const lines = String(text ?? "").slice(0, MAX_DOCUMENT_TEXT).split(/\r?\n/);
 
   for (const rawLine of lines) {
     const line = rawLine.replace(/[*`_]/g, "").replace(/^\s*[-•\d.]+\s*/, "").trim();

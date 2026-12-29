@@ -94,6 +94,12 @@ function renderAlerts(result, latestContext) {
       title: "Layer 1 Smart Vision Gate — 0 ms Bypass",
       body: result.gateReason || "No active share-screen detected. Skipped VisionPsy2 completely (0% compute).",
     });
+  } else if (result?.source === "degraded_fallback") {
+    cards.push({
+      kind: "warn",
+      title: "Self-Healing Degraded Fallback Active",
+      body: result.degradedReason || "Local VisionPsy2 is recovering; continuing on cached/audio path without crashing.",
+    });
   } else if (result?.finalParsed?.status === "NO_VISUAL_DATA") {
     cards.push({
       kind: "ok",
@@ -234,6 +240,12 @@ function renderResult(payload) {
     els.tConfidence.textContent = "N/A";
     els.tSource.textContent = "Layer 1 Gate";
     els.rawOutput.textContent = "VisionPsy2 was skipped because share-screen is inactive (0% compute).";
+  } else if (result?.source === "degraded_fallback") {
+    els.tStatus.textContent = "DEGRADED";
+    els.tVisionMs.textContent = `${result.visionElapsedMs ?? 0} ms (fallback)`;
+    els.tConfidence.textContent = "LOW";
+    els.tSource.textContent = "Self-Healing Fallback";
+    els.rawOutput.textContent = result.degradedReason || "VisionPsy2 temporarily unavailable; self-healing watchdog recovering.";
   } else {
     const fp = result?.finalParsed || {};
     els.tStatus.textContent = fp.status || "OK";
@@ -241,7 +253,12 @@ function renderResult(payload) {
       ? `0 ms (cached; orig ${result.visionElapsedMs} ms)`
       : `${result?.visionElapsedMs ?? 0} ms`;
     els.tConfidence.textContent = (fp.confidence || "—").toUpperCase();
-    els.tSource.textContent = result?.cacheHit ? "Proactive RAM Cache" : "VisionPsy2-850M Live";
+    els.tSource.textContent =
+      result?.source === "coalesced_hit"
+        ? "Single-Flight Coalesced"
+        : result?.cacheHit
+          ? "Proactive RAM Cache"
+          : "VisionPsy2-850M Live";
     if (result?.modelUsed) els.modelTag.textContent = result.modelUsed;
 
     const rawPieces = [result?.rawModelAnswer || "(empty)"];
@@ -334,6 +351,32 @@ async function runUpload(dataUrl, label, forceRefresh) {
   }
 }
 
+function updateHealthPill(visionServer, circuit) {
+  if (visionServer?.ok) {
+    els.serverPill.className = "pill pill-ok";
+    els.serverPill.textContent = `VisionPsy2-850M Ready (${visionServer.latencyMs} ms)`;
+  } else if (circuit?.state === "OPEN") {
+    els.serverPill.className = "pill pill-warn";
+    els.serverPill.textContent = "Self-Healing: Circuit OPEN (auto-recovering…)";
+  } else {
+    els.serverPill.className = "pill pill-warn";
+    els.serverPill.textContent = "VisionPsy2 offline (auto-polling recovery…)";
+  }
+}
+
+async function pollHealth() {
+  if (state.busy) return;
+  try {
+    const res = await fetch("/api/health");
+    if (!res.ok) return;
+    const data = await res.json();
+    updateHealthPill(data.visionServer, data.circuit);
+    if (data.stats) updateStats(data.stats);
+  } catch {
+    // Keep UI stable if local agent restarts momentarily
+  }
+}
+
 async function bootstrap() {
   try {
     const res = await fetch("/api/bootstrap");
@@ -342,17 +385,11 @@ async function bootstrap() {
     state.examples = data.examples || [];
     els.refDoc.value = data.referenceDocument || "";
     renderExamples();
-
-    if (data.visionServer?.ok) {
-      els.serverPill.className = "pill pill-ok";
-      els.serverPill.textContent = `VisionPsy2-850M Ready (${data.visionServer.latencyMs} ms)`;
-    } else {
-      els.serverPill.className = "pill pill-warn";
-      els.serverPill.textContent = "VisionPsy2 offline (start scripts/start-llama-server.ps1)";
-    }
+    updateHealthPill(data.visionServer, data.circuit);
     if (data.latestContext) {
       updateStats(data.latestContext.stats);
     }
+    setInterval(pollHealth, 10000);
   } catch (err) {
     els.serverPill.className = "pill pill-warn";
     els.serverPill.textContent = `Bootstrap error: ${err.message}`;

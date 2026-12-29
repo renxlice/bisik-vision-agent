@@ -119,7 +119,7 @@ chmod +x scripts/setup-model.sh scripts/start-llama-server.sh
 Open a second terminal in the repository root:
 
 ```bash
-# 1. Run all 13 unit & security tests (offline, ~230 ms)
+# 1. Run all 19 security, stress, chaos & unit tests (offline, ~1.0 s)
 npm test
 
 # 2. Reproduce all 3 Track 01 examples live on VisionPsy2-850M
@@ -146,21 +146,30 @@ python scripts/visionpsy_transformers.py examples/case1-clean-slide-table.png
 Full verbatim outputs, screenshots, corrections, and research feedback are documented in **[`RESULTS.md`](RESULTS.md)** and [`examples/eval-output.json`](examples/eval-output.json).
 
 - **Device:** AMD Ryzen 5 5625U with Radeon Graphics (12 cores, 13.8 GB RAM, Windows 11 x64)
-- **Case 1 (Clean Slide Table):** `4/4` metrics exact on Pass 1 (`4,812 ms`), **`Validation Accuracy` contradiction caught (`94.2%` vs `91.8%`, `+2.4%`)**, RAM lookup **`0.042 ms`**.
-- **Case 2 (Webcam Grid Only):** Cleanly classified `NO_VISUAL_DATA` (`2,163 ms`, `0` hallucinated metrics), RAM lookup **`0.009 ms`**.
-- **Case 3 (Blurry & Cropped Tricky Slide):** Local sharpness check (`lapStd = 10.42 < 11.5`) caught overconfident Pass 1, triggered crop-zoom retry, **recovered missed metric `Active Pilot Teams: 38`**, flagged **`Q3 Gross Margin` (`44.8%` vs `41.2%`, `+3.6%`)** with zero false `Q1`/`Q2` alerts, and surfaced honest `medium` confidence + warnings. RAM lookup **`0.025 ms`**.
-- **Layer 1 DOM Gate (`shareScreenActive=false`):** **`0.01 ms`** (`0%` model compute).
+- **Case 1 (Clean Slide Table):** `4/4` metrics exact on Pass 1 (`14,583 ms` cold / `4,812 ms` warm), **`Validation Accuracy` contradiction caught (`94.2%` vs `91.8%`, `+2.4%`)**, RAM lookup **`0.084 ms`**.
+- **Case 2 (Webcam Grid Only):** Cleanly classified `NO_VISUAL_DATA` (`9,930 ms` cold / `2,163 ms` warm, `0` hallucinated metrics), RAM lookup **`0.015 ms`**.
+- **Case 3 (Blurry & Cropped Tricky Slide):** Local sharpness check (`lapStd = 10.42 < 11.5`) caught overconfident Pass 1, triggered crop-zoom retry, **recovered missed metric `Active Pilot Teams: 38`**, flagged **`Q3 Gross Margin` (`44.8%` vs `41.2%`, `+3.6%`)** with zero false `Q1`/`Q2` alerts, and surfaced honest `medium` confidence + warnings. RAM lookup **`0.030 ms`**.
+- **Layer 1 DOM Gate (`shareScreenActive=false`):** **`0.03 ms`** (`0%` model compute).
+- **High-Concurrency & Self-Healing Benchmark:** `1,000` concurrent pooled `GET /api/context` requests served in `361 ms` (`0%` errors); `250` simultaneous identical-slide frames coalesced into `1` VLM call; live `VisionServerSupervisor` automatically respawned offline `llama-server` (`healed=True`, `2 ms` health probe).
 
 ---
 
-## Security & Privacy Hardening
+## 7-Layer Defense-in-Depth Security & Self-Healing Architecture
 
-Because a local meeting sidecar processes sensitive screen frames, every boundary is hardened by default (verified in `tests/agent.test.mjs`):
-- **Loopback-Only Binding & SSRF Protection:** Both the companion bridge (`127.0.0.1:47291`) and `VisionPsy2` client (`127.0.0.1:47292`) strictly reject non-loopback hosts by default.
-- **DNS Rebinding Protection:** Rejects HTTP requests whose `Host` header is not `127.0.0.1`, `localhost`, or `[::1]`.
-- **CSRF / Write Protection:** Per-session random 192-bit token (`X-Bisik-Token`) verified via constant-time `crypto.timingSafeEqual` on all state-changing `POST` endpoints.
-- **Magic-Byte Image Validation:** Inspects raw PNG/JPEG/WebP headers and enforces an 8 MB ceiling (never trusts file extensions or client MIME strings).
-- **Strict CSP & Zero Raw `innerHTML`:** `default-src 'self'`, zero external CDNs, and safe DOM construction across `public/app.js`.
+Every security boundary and failure mode is enforced in code ([`src/security.mjs`](src/security.mjs), [`src/resilience.mjs`](src/resilience.mjs)) and verified by `npm test` (`19/19` tests):
+
+1. **Layer 1 — Network & Transport Perimeter:** Strict loopback-only binding (`127.0.0.1`, refuses `0.0.0.0`), `Host` header DNS-rebinding lock, large TCP accept backlog (`1024`), and Slowloris socket timeouts (`headersTimeout`, `requestTimeout`, `keepAliveTimeout`).
+2. **Layer 2 — Cross-Origin & CSRF Guard:** Enforces `Origin` / `Sec-Fetch-Site` validation on API routes plus a per-session 192-bit cryptographic token (`X-Bisik-Token`) verified via constant-time `crypto.timingSafeEqual`.
+3. **Layer 3 — Adaptive Token-Bucket Rate Limiting:** Separate high-throughput read bucket (`GET /api/context`) and strict write/vision bucket (`POST /api/inspect-*`, returning `429 Too Many Requests` + `Retry-After`) with bounded memory.
+4. **Layer 4 — Input, Binary & Schema Sanitization:** Strict `Content-Type: application/json`, prototype-pollution-safe JSON parsing (`__proto__`/`constructor`/`prototype` stripped), pre-decode base64 size cap, raw PNG/JPEG/WebP magic-byte & dimension check (8 MB max), guarded `decodeURIComponent`, null-byte block, and static path containment.
+5. **Layer 5 — Outbound SSRF & Subprocess Sandbox:** Strict loopback-only allowlist (blocks cloud metadata `169.254.169.254`, IPv4-mapped IPv6 bypasses `[::ffff:...]`, and embedded `user:pass@` credentials), cross-platform Python resolution with `shell: false` and `0o600` crypto-random temp files.
+6. **Layer 6 — Browser & UI Execution Hardening:** `Content-Security-Policy` (`default-src 'self'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy`, `Referrer-Policy: no-referrer`, zero external CDNs, and zero raw `innerHTML`.
+7. **Layer 7 — Output Integrity & Prompt-Injection Containment:** Scrubs control characters and untrusted slide prompt-injection directives (`[redacted-slide-directive]`) before constructing downstream LLM context, never leaks OS file paths or stack traces in HTTP errors, and logs non-PII security telemetry via `GET /api/health`.
+
+### Scale-to-Millions Local-First Design & Self-Healing
+- **Zero Central Bottleneck (100 → 1,000,000+ users):** Because every user executes `VisionPsy2-850M` and `bisik-vision-agent` locally on their own machine, concurrency scales linearly with zero central server cost or single point of failure.
+- **Per-Node Burst Resilience:** Single-flight frame coalescing + bounded VLM semaphore + O(1) LRU RAM cache ensure sudden burst traffic never crashes local `llama-server`.
+- **Autonomous Self-Healing (`BISIK_AUTO_HEAL=1`, enabled by default on `npm start`):** Combines transient backoff retries, a `CLOSED → OPEN → HALF_OPEN` circuit breaker with graceful degraded fallback (preserving cached/audio context without crashing), a background `VisionServerSupervisor` that automatically respawns crashed local `llama-server` with crash-loop protection, and an on-demand `POST /api/heal` trigger.
 
 ---
 
@@ -168,19 +177,21 @@ Because a local meeting sidecar processes sensitive screen frames, every boundar
 
 ```text
 bisik-vision-agent/
-├── README.md                          # Setup, architecture, reproduction guide
+├── README.md                          # Setup, architecture, 7-layer security & reproduction guide
 ├── RESULTS.md                         # Track 01 evaluation results & Tether Research feedback
 ├── LICENSE                            # MIT License
 ├── package.json                       # Zero-dependency Node.js ES module manifest
 ├── src/
+│   ├── security.mjs                   # 7-layer defense-in-depth security primitives
+│   ├── resilience.mjs                 # Circuit breaker, retry backoff, semaphore & auto-heal watchdog
 │   ├── frame-gate.mjs                 # Magic-byte validator, 3-layer gate, contradiction verifier
 │   ├── visionpsy-client.mjs           # Local VisionPsy2 client + Laplacian blur check + crop-zoom
-│   ├── proactive-cache.mjs            # 0 ms answer-path RAM cache & bounded slide history
+│   ├── proactive-cache.mjs            # 0 ms answer-path LRU cache + single-flight coalescing
 │   └── server.mjs                     # Hardened 127.0.0.1 Workbench server & /api/context bridge
 ├── public/
 │   ├── index.html                     # Local Workbench UI
 │   ├── styles.css                     # Clean editorial craft styling (zero external fonts/CDNs)
-│   └── app.js                         # Safe DOM controller (zero innerHTML)
+│   └── app.js                         # Safe DOM controller (zero innerHTML) + auto-reconnect health poll
 ├── scripts/
 │   ├── setup-model.ps1 / .sh          # One-command model + llama.cpp installer
 │   ├── start-llama-server.ps1 / .sh   # Local VisionPsy2 server launcher (--reasoning off)
@@ -194,7 +205,7 @@ bisik-vision-agent/
 │   ├── case3-blurry-cropped-tricky.png# Case 3 tricky blurry/cropped test frame
 │   └── eval-output.json               # Verbatim machine-readable eval run output
 └── tests/
-    └── agent.test.mjs                 # 13 automated unit & security tests (npm test)
+    └── agent.test.mjs                 # 19 security, stress, chaos & unit tests (npm test)
 ```
 
 ---

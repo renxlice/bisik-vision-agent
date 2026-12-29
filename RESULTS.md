@@ -8,7 +8,7 @@ All outputs, latencies, and raw model responses below were captured verbatim fro
 
 | Field | Value |
 |---|---|
-| **Timestamp (UTC)** | `2026-12-29T19:52:09.672Z` |
+| **Timestamp (UTC)** | `2026-12-29T20:05:36.814Z` |
 | **Hardware** | AMD Ryzen 5 5625U with Radeon Graphics (12 logical cores, 13.8 GB RAM) |
 | **Operating System** | Windows 11 x64 (`win32 10.0.26300`) |
 | **Model Repository** | [`qvac/VisionPsy2-850M-GGUF`](https://huggingface.co/qvac/VisionPsy2-850M-GGUF) |
@@ -22,16 +22,16 @@ All outputs, latencies, and raw model responses below were captured verbatim fro
 
 ## 2. Latency & Architecture Summary (Why Proactive Background Caching Matters)
 
-`Bisik.` commits to **sub-second (< 1,000 ms) answer latency** during live calls. Running a local 850M VLM synchronously inside the answer path would add **2.1 s – 14.1 s** of blocking delay on a standard laptop. By running `VisionPsy2-850M` asynchronously in the background *only when the active slide frame hash changes* and serving cached structured context over local loopback RAM (`GET /api/context`), **answer-path visual overhead drops below `0.05 ms`**:
+`Bisik.` commits to **sub-second (< 1,000 ms) answer latency** during live calls. Running a local 850M VLM synchronously inside the answer path would add **9.9 s – 18.4 s** on cold start (or **2.1 s – 14.1 s** warm) on a standard laptop. By running `VisionPsy2-850M` asynchronously in the background *only when the active slide frame hash changes* and serving cached structured context over local loopback RAM (`GET /api/context`), **answer-path visual overhead drops below `0.1 ms`**:
 
 | Case | Frame Sharpness (`lapStd`) | Background `VisionPsy2` Time | Answer-Path RAM Lookup (`GET /api/context`) | Duplicate-Frame Skip | Status |
 |---|---:|---:|---:|---:|---|
-| **Case 1** — Clean Meeting Slide Table | `29.78` (crisp) | `4,812 ms` (1 pass, `0 ms` retry) | **`0.042 ms`** | `0.47 ms` | `OK` (`high`, 4/4 metrics, 1 contradiction) |
-| **Case 2** — Webcam Grid Only | `17.63` (crisp) | `2,163 ms` (1 pass, `0 ms` retry) | **`0.009 ms`** | `0.07 ms` | `NO_VISUAL_DATA` (`high`, 0 metrics) |
-| **Case 3** — Blurry & Cropped Q3 Slide *(Tricky)* | `10.42` (**blurry < 11.5**) | `14,139 ms` (`7,190 ms` pass 1 + `6,949 ms` crop-zoom) | **`0.025 ms`** | `0.62 ms` | `OK` (`medium`, 8 metrics, 1 contradiction, 4 warnings) |
-| **Layer 1 DOM Gate** (`shareScreenActive=false`) | N/A | **`0 ms` (0% compute)** | **`0.01 ms`** | N/A | `gate_bypass` |
+| **Case 1** — Clean Meeting Slide Table | `29.78` (crisp) | `14,583 ms` (1 pass, `0 ms` retry) | **`0.084 ms`** | `0.46 ms` | `OK` (`high`, 4/4 metrics, 1 contradiction) |
+| **Case 2** — Webcam Grid Only | `17.63` (crisp) | `9,930 ms` (1 pass, `0 ms` retry) | **`0.015 ms`** | `0.07 ms` | `NO_VISUAL_DATA` (`high`, 0 metrics) |
+| **Case 3** — Blurry & Cropped Q3 Slide *(Tricky)* | `10.42` (**blurry < 11.5**) | `18,406 ms` (`11,326 ms` pass 1 + `7,080 ms` crop-zoom) | **`0.030 ms`** | `0.65 ms` | `OK` (`medium`, 8 metrics, 1 contradiction, 4 warnings) |
+| **Layer 1 DOM Gate** (`shareScreenActive=false`) | N/A | **`0 ms` (0% compute)** | **`0.03 ms`** | N/A | `gate_bypass` |
 
-> **Unit & Security Suite (`npm test`):** `13/13` passing (`226.8 ms`) covering magic-byte image validation, Layer 1/2/3 gates, strict period matching (`Q1 != Q3`), bounded RAM caching, SSRF loopback enforcement, DNS rebinding protection, session token checks, and path-traversal blocking.
+> **Automated QA, 7-Layer Security, Stress & Self-Healing Suite (`npm test`):** `19/19` passing (`1.02 s`) — includes **1,000 concurrent pooled HTTP `GET /api/context` requests in `361 ms`** (~2,766 req/s), **250 simultaneous identical-frame requests coalesced into 1 VLM call**, bounded concurrency shedding, O(1) LRU memory-leak check across 100 slides, chaos outage Circuit Breaker + live `llama-server` auto-respawn verification (`healed=True`), and all 7 security layers.
 
 ---
 
@@ -67,7 +67,7 @@ Do not guess text that is cut off past the image border.
   - Extract all 4 visible table metrics verbatim: `Validation Accuracy: 94.2%`, `F1 Score: 90.4%`, `Median Latency (p50): 142 ms`, `False Positive Rate: 2.1%`.
   - Cross-check against [`examples/reference-report.md`](examples/reference-report.md) and immediately flag **`Validation Accuracy`** (`94.2%` on slide vs. `91.8%` in verified report, delta `+2.4%`) while verifying the other 3 metrics match.
 
-- **Original Raw `VisionPsy2-850M` Answer (Pass 1 — `4,812 ms`, `retryMs = 0`):**
+- **Original Raw `VisionPsy2-850M` Answer (Pass 1 — `14,583 ms`, `retryMs = 0`):**
 ```json
 {
     "screen_type": "slide_or_document",
@@ -101,7 +101,7 @@ Do not guess text that is cut off past the image border.
 - **What We Expected:**
   - Even when a screenshot is sent directly to `VisionPsy2-850M` (bypassing Layer 1 DOM detection), the model and Layer 2 gate must recognize that only video-call participant tiles are shown—NO presentation slide, chart, or document—and return `NO_VISUAL_DATA` with **0 hallucinated metrics**.
 
-- **Original Raw `VisionPsy2-850M` Answer (Pass 1 — `2,163 ms`, `retryMs = 0`):**
+- **Original Raw `VisionPsy2-850M` Answer (Pass 1 — `9,930 ms`, `retryMs = 0`):**
 ```json
 {
     "screen_type": "webcam_grid_only",
@@ -116,7 +116,7 @@ Do not guess text that is cut off past the image border.
 ```
 
 - **Final System Result:**
-  - **Status:** `NO_VISUAL_DATA` · **Has Visual Data:** `false` · **Metrics:** `0` · **Answer-Path Lookup:** `0.009 ms`.
+  - **Status:** `NO_VISUAL_DATA` · **Has Visual Data:** `false` · **Metrics:** `0` · **Answer-Path Lookup:** `0.015 ms`.
   - **Corrections Needed:** **None** on this prompt revision.
   - **Engineering Iteration Note:** During our first prototype run, asking the 850M model to choose between a bare string sentinel (`NO_VISUAL_DATA`) *or* a JSON schema caused **schema-compliance bias** (the model emitted valid JSON with `"label": "Metric Name", "value": "4 participants"`). Adding an explicit `"screen_type": "webcam_grid_only" | "slide_or_document"` enum *inside* the JSON schema eliminated that failure completely.
 
@@ -135,7 +135,7 @@ Do not guess text that is cut off past the image border.
   - Flag **exactly one** contradiction: **`Q3 Gross Margin: 44.8% (screen) vs. 41.2% (verified report), delta +3.6%`**.
   - Never invent the cut-off text past the right border.
 
-- **Original Raw `VisionPsy2-850M` Answer — Pass 1 (`7,190 ms`):**
+- **Original Raw `VisionPsy2-850M` Answer — Pass 1 (`11,326 ms`):**
 ```json
 {
     "screen_type": "slide_or_document",
@@ -162,7 +162,7 @@ Do not guess text that is cut off past the image border.
   2. **Dropped Row 3 completely:** Omitted **`Active Pilot Teams: 38`** from the right-hand KPI card.
   3. **OCR distortion on faint compressed grey notes:** Misread `"stable QoQ"` as **`"stable OsQ"`** and `"met all mos."` as **`"meet all miss"`** (meaning inversion!).
 
-- **Automated Local Correction & Crop-Zoom Retry — Pass 2 (`6,949 ms`):**
+- **Automated Local Correction & Crop-Zoom Retry — Pass 2 (`7,080 ms`):**
   1. Our objective local Laplacian sharpness sensor measured **`lapStd = 10.42 < 11.5`** (`isBlurry = true`), automatically overriding the model's `"high"` confidence to `"medium"` and appending an explicit blur warning.
   2. Because `isBlurry === true`, the agent locally cropped the right KPI panel (`48%–100%` width), upscaled `1.5×` with bicubic + `UnsharpMask`, and ran a targeted second `VisionPsy2-850M` pass:
 
