@@ -146,6 +146,7 @@ async function run() {
       corrections: entry.corrections,
       finalParsed: entry.finalParsed,
       crossCheck: entry.crossCheck,
+      contextBlock: instantLookup.contextBlock,
     };
     report.cases.push(record);
 

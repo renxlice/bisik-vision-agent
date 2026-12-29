@@ -227,6 +227,61 @@ describe("2. 3-Layer Smart Vision Gate, Contradiction Matcher & Parser Edge Case
     assert.equal(parsed.confidence, "medium");
     assert.ok(parsed.warnings.length >= 2);
   });
+
+  it("quarantines garbled low-contrast footnotes on blurry frames and supports 0 ms human correction override", async () => {
+    const cache = new ProactiveSlideCache({
+      visionInspector: async () => ({
+        modelUsed: "mock-visionpsy2",
+        elapsedMs: 120,
+        firstPassMs: 120,
+        retryMs: 0,
+        sharpness: { lapStd: 10.42, isBlurry: true },
+        rawModelAnswer: "{}",
+        retryRawAnswer: null,
+        corrections: [],
+        finalParsed: {
+          status: "OK",
+          hasVisualData: true,
+          confidence: "medium",
+          warnings: ["Low-bandwidth blur detected"],
+          title: "Q3 Margin Ledger",
+          summary: "Blurry Q3 slide",
+          metrics: [
+            { label: "Target SLA Uptime", value: "99.5%", numeric: 99.5, unit: "%", note: "meet all miss", noteReliable: false },
+            { label: "Q3 Gross Margin", value: "44.8%", numeric: 44.8, unit: "%", note: "", noteReliable: true },
+          ],
+        },
+        imageMeta: { width: 1040, height: 584 },
+      }),
+    });
+    const refDoc = await fs.readFile(path.join(ROOT, "examples", "reference-report.md"), "utf8");
+    cache.setReferenceDocument(refDoc);
+    await cache.ingestFrame(makeSyntheticPng(201), { shareScreenActive: true });
+
+    // Garbled footnote "meet all miss" must be quarantined out of contextBlock!
+    const ctxBefore = cache.getLatestContext();
+    assert.doesNotMatch(ctxBefore.contextBlock, /meet all miss/i);
+    assert.match(ctxBefore.contextBlock, /\[low-contrast footnote unverified\]/);
+
+    // Human-in-the-loop correction via HTTP POST /api/correct updates value & clears contradiction in 0 ms
+    const app = await createAgentServer({ port: 0, cache, sessionToken: "override-token-1234567890" });
+    const { port } = await app.listen();
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/correct`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Bisik-Token": "override-token-1234567890" },
+        body: JSON.stringify({ label: "Q3 Gross Margin", correctedValue: "41.2%", reason: "Presenter corrected slide typo" }),
+      });
+      const json = await res.json();
+      assert.equal(res.status, 200);
+      assert.equal(json.ok, true);
+      assert.match(json.auditNote, /Human correction on "Q3 Gross Margin"/);
+      assert.equal(json.latestContext.contradictions.length, 0);
+      assert.ok(json.latestContext.corrections.some((c) => /Human correction/.test(c)));
+    } finally {
+      await app.close();
+    }
+  });
 });
 
 describe("3. High-Concurrency Stress, Single-Flight Stampede & Bounded Memory", () => {

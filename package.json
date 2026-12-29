@@ -10,7 +10,8 @@
   "scripts": {
     "start": "node src/server.mjs",
     "eval": "node scripts/eval-visionpsy.mjs",
-    "test": "node --test tests/agent.test.mjs"
+    "test": "node --test tests/agent.test.mjs",
+    "verify": "node scripts/verify-reproducibility.mjs"
   },
   "keywords": [
     "visionpsy2",

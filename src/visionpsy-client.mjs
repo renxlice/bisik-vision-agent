@@ -279,8 +279,14 @@ export async function inspectSlideWithVisionPsy(imageBuffer, options = {}) {
 
   if (firstParsed.hasVisualData && sharpness?.isBlurry) {
     const blurNote = `Objective local sharpness check detected low-bandwidth blur (Laplacian std=${sharpness.lapStd} < ${SHARPNESS_BLUR_THRESHOLD}) even though raw model self-reported confidence="${firstParsed.confidence}".`;
+    // Quarantine low-contrast footnotes on blurry frames so garbled micro-OCR (e.g. "meet all miss")
+    // is never injected as verified fact into downstream answers.
+    const quarantinedMetrics = firstParsed.metrics.map((m) =>
+      m.note ? { ...m, noteReliable: false } : { ...m, noteReliable: true }
+    );
     finalParsed = {
       ...firstParsed,
+      metrics: quarantinedMetrics,
       confidence: firstParsed.confidence === "high" ? "medium" : firstParsed.confidence,
       warnings: Array.from(new Set([...firstParsed.warnings, blurNote])),
     };

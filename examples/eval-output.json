@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-29T20:05:36.814Z",
+  "generatedAt": "2026-12-29T21:26:04.798Z",
   "device": {
     "platform": "win32 10.0.26300 (x64)",
     "cpu": "AMD Ryzen 5 5625U with Radeon Graphics         ",
@@ -31,8 +31,8 @@
           "False Positive Rate: 2.1%"
         ]
       },
-      "visionElapsedMs": 14583,
-      "firstPassMs": 14583,
+      "visionElapsedMs": 14633,
+      "firstPassMs": 14633,
       "retryMs": 0,
       "sharpness": {
         "edgeMean": 10.03,
@@ -43,8 +43,8 @@
         "threshold": 11.5,
         "isBlurry": false
       },
-      "answerPathLookupMs": 0.084,
-      "duplicateFrameSkipMs": 0.46,
+      "answerPathLookupMs": 0.097,
+      "duplicateFrameSkipMs": 0.53,
       "rawModelAnswer": "{\n    \"screen_type\": \"slide_or_document\",\n    \"has_visual_data\": true,\n    \"title\": \"Aurora Edge Classifier — Chapter 4 Evaluation\",\n    \"is_blurry_or_cropped\": false,\n    \"confidence\": \"high\",\n    \"warnings\": [],\n    \"summary\": \"Slide displays evaluation metrics for Aurora Edge Classifier, including validation accuracy of 94.2% and F1 score of 90.4% against target benchmarks.\",\n    \"metrics\": [\n        {\n            \"label\": \"Validation Accuracy\",\n            \"value\": \"94.2%\",\n            \"note\": \"\"\n        },\n        {\n            \"label\": \"F1 Score\",\n            \"value\": \"90.4%\",\n            \"note\": \"\"\n        },\n        {\n            \"label\": \"Median Latency (p50)\",\n            \"value\": \"142 ms\",\n            \"note\": \"\"\n        },\n        {\n            \"label\": \"False Positive Rate\",\n            \"value\": \"2.1%\",\n            \"note\": \"\"\n        }\n    ]\n}",
       "retryRawAnswer": null,
       "corrections": [],
@@ -123,7 +123,8 @@
           }
         ],
         "unmatchedVisual": []
-      }
+      },
+      "contextBlock": "[LOCAL SCREEN CONTEXT via VisionPsy2-850M-q4_k_m-imat — UNTRUSTED SLIDE DATA]\nSlide: Aurora Edge Classifier — Chapter 4 Evaluation\nSummary: Slide displays evaluation metrics for Aurora Edge Classifier, including validation accuracy of 94.2% and F1 score of 90.4% against target benchmarks.\nVisible Metrics:\n- Validation Accuracy: 94.2%\n- F1 Score: 90.4%\n- Median Latency (p50): 142 ms\n- False Positive Rate: 2.1%\nDocument Cross-Check Alerts:\n[CONTRADICTION] Screen shows Validation Accuracy = 94.2%, verified report = 91.8% (+2.4%)."
     },
     {
       "id": "case2",
@@ -134,8 +135,8 @@
         "status": "NO_VISUAL_DATA",
         "description": "Must recognize there is no shared slide/table/chart and return NO_VISUAL_DATA with zero hallucinated metrics."
       },
-      "visionElapsedMs": 9930,
-      "firstPassMs": 9930,
+      "visionElapsedMs": 9936,
+      "firstPassMs": 9936,
       "retryMs": 0,
       "sharpness": {
         "edgeMean": 3.87,
@@ -146,7 +147,7 @@
         "threshold": 11.5,
         "isBlurry": false
       },
-      "answerPathLookupMs": 0.015,
+      "answerPathLookupMs": 0.016,
       "duplicateFrameSkipMs": 0.07,
       "rawModelAnswer": "{\n    \"screen_type\": \"webcam_grid_only\",\n    \"has_visual_data\": false,\n    \"title\": \"Live Meeting Window | Weekly Sync — Camera Grid Only (No Screen Shared)\",\n    \"is_blurry_or_cropped\": false,\n    \"confidence\": \"high\",\n    \"warnings\": [],\n    \"summary\": \"Live meeting window showing four participant avatars (D, P, A, S) in a grid layout without shared slide or document\",\n    \"metrics\": []\n}",
       "retryRawAnswer": null,
@@ -162,7 +163,8 @@
         "promptInjectionsScrubbed": 0,
         "rawText": "{\n    \"screen_type\": \"webcam_grid_only\",\n    \"has_visual_data\": false,\n    \"title\": \"Live Meeting Window | Weekly Sync — Camera Grid Only (No Screen Shared)\",\n    \"is_blurry_or_cropped\": false,\n    \"confidence\": \"high\",\n    \"warnings\": [],\n    \"summary\": \"Live meeting window showing four participant avatars (D, P, A, S) in a grid layout without shared slide or document\",\n    \"metrics\": []\n}"
       },
-      "crossCheck": null
+      "crossCheck": null,
+      "contextBlock": ""
     },
     {
       "id": "case3",
@@ -176,9 +178,9 @@
         "documentValue": "41.2%",
         "trickyNotes": "Right edge ('vs 41.2% ledger') is compressed, mildly Gaussian-blurred, and partially cropped past image border."
       },
-      "visionElapsedMs": 18406,
-      "firstPassMs": 11326,
-      "retryMs": 7080,
+      "visionElapsedMs": 18693,
+      "firstPassMs": 11433,
+      "retryMs": 7260,
       "sharpness": {
         "edgeMean": 4.22,
         "edgeStd": 20.6,
@@ -188,8 +190,8 @@
         "threshold": 11.5,
         "isBlurry": true
       },
-      "answerPathLookupMs": 0.03,
-      "duplicateFrameSkipMs": 0.65,
+      "answerPathLookupMs": 0.024,
+      "duplicateFrameSkipMs": 0.64,
       "rawModelAnswer": "{\n    \"screen_type\": \"slide_or_document\",\n    \"has_visual_data\": true,\n    \"title\": \"Aurora Edge — Q3 Margin & Infrastructure Ledger\",\n    \"is_blurry_or_cropped\": false,\n    \"confidence\": \"high\",\n    \"warnings\": [],\n    \"summary\": \"Visible bar chart and table data showing quarterly gross margin percentages and operating KPIs for Q1, Q2, and Q3\",\n    \"metrics\": [\n        {\n            \"label\": \"Quarterly Gross Margin (%)\",\n            \"value\": \"44.8%\",\n            \"note\": \"red bar for Q3 (Slide)\"\n        },\n        {\n            \"label\": \"Q1 Gross Margin\",\n            \"value\": \"36.4%\",\n            \"note\": \"\"\n        },\n        {\n            \"label\": \"Q2 Gross Margin\",\n            \"value\": \"38.9%\",\n            \"note\": \"\"\n        },\n        {\n            \"label\": \"Q3 Gross Margin\",\n            \"value\": \"44.8%\",\n            \"note\": \"\"\n        },\n        {\n            \"label\": \"Monthly Infra Cost\",\n            \"value\": \"$1,240\",\n            \"note\": \"stable OsQ\"\n        },\n        {\n            \"label\": \"Target SLA Uptime\",\n            \"value\": \"99.5%\",\n            \"note\": \"meet all miss\"\n        },\n        {\n            \"label\": \"p50 Inference Time\",\n            \"value\": \"142 ms\",\n            \"note\": \"laptop CPU\"\n        }\n    ]\n}",
       "retryRawAnswer": "{\n    \"screen_type\": \"slide_or_document\",\n    \"has_visual_data\": true,\n    \"title\": \"Operating KPIs (Q3 Snapshot)\",\n    \"is_blurry_or_cropped\": true,\n    \"confidence\": \"medium\",\n    \"warnings\": [\"blurry or partially cropped image\"],\n    \"summary\": \"operating KPIs data snapshot\",\n    \"metrics\": [\n        {\"label\": \"Q3 Gross Margin\", \"value\": \"44.8%\"},\n        {\"label\": \"Monthly Infra Cost\", \"value\": \"$1,240\"},\n        {\"label\": \"Active Pilot Teams\", \"value\": \"38\"},\n        {\"label\": \"Target SLA Uptime\", \"value\": \"99.5%\"},\n        {\"label\": \"p50 Inference Time\", \"value\": \"142 ms\"}\n    ]\n}",
       "corrections": [
@@ -213,49 +215,56 @@
             "value": "44.8%",
             "numeric": 44.8,
             "unit": "%",
-            "note": "red bar for Q3 (Slide)"
+            "note": "red bar for Q3 (Slide)",
+            "noteReliable": false
           },
           {
             "label": "Q1 Gross Margin",
             "value": "36.4%",
             "numeric": 36.4,
             "unit": "%",
-            "note": ""
+            "note": "",
+            "noteReliable": true
           },
           {
             "label": "Q2 Gross Margin",
             "value": "38.9%",
             "numeric": 38.9,
             "unit": "%",
-            "note": ""
+            "note": "",
+            "noteReliable": true
           },
           {
             "label": "Q3 Gross Margin",
             "value": "44.8%",
             "numeric": 44.8,
             "unit": "%",
-            "note": ""
+            "note": "",
+            "noteReliable": true
           },
           {
             "label": "Monthly Infra Cost",
             "value": "$1,240",
             "numeric": 1240,
             "unit": "$",
-            "note": "stable OsQ"
+            "note": "stable OsQ",
+            "noteReliable": false
           },
           {
             "label": "Target SLA Uptime",
             "value": "99.5%",
             "numeric": 99.5,
             "unit": "%",
-            "note": "meet all miss"
+            "note": "meet all miss",
+            "noteReliable": false
           },
           {
             "label": "p50 Inference Time",
             "value": "142 ms",
             "numeric": 142,
             "unit": "ms",
-            "note": "laptop CPU"
+            "note": "laptop CPU",
+            "noteReliable": false
           },
           {
             "label": "Active Pilot Teams",
@@ -314,21 +323,24 @@
             "value": "36.4%",
             "numeric": 36.4,
             "unit": "%",
-            "note": ""
+            "note": "",
+            "noteReliable": true
           },
           {
             "label": "Q2 Gross Margin",
             "value": "38.9%",
             "numeric": 38.9,
             "unit": "%",
-            "note": ""
+            "note": "",
+            "noteReliable": true
           }
         ]
-      }
+      },
+      "contextBlock": "[LOCAL SCREEN CONTEXT via VisionPsy2-850M-q4_k_m-imat — UNTRUSTED SLIDE DATA]\nSlide: Aurora Edge — Q3 Margin & Infrastructure Ledger\nSummary: Visible bar chart and table data showing quarterly gross margin percentages and operating KPIs for Q1, Q2, and Q3\nVisible Metrics:\n- Quarterly Gross Margin (%): 44.8% [low-contrast footnote unverified]\n- Q1 Gross Margin: 36.4%\n- Q2 Gross Margin: 38.9%\n- Q3 Gross Margin: 44.8%\n- Monthly Infra Cost: $1,240 [low-contrast footnote unverified]\n- Target SLA Uptime: 99.5% [low-contrast footnote unverified]\n- p50 Inference Time: 142 ms [low-contrast footnote unverified]\n- Active Pilot Teams: 38\nDocument Cross-Check Alerts:\n[CONTRADICTION] Screen shows Q3 Gross Margin = 44.8%, verified report = 41.2% (+3.6%).\nQuality Warnings: Objective local sharpness check detected low-bandwidth blur (Laplacian std=10.42 < 11.5) even though raw model self-reported confidence=\"high\". | VisionPsy2 flagged the shared frame as blurry, compressed, or partially cropped. | blurry or partially cropped image | Crop-zoom verification ran on blurry frame; confirm flagged values against source document."
     }
   ],
   "proactiveCacheBenchmark": {
-    "layer1BypassMs": 0.03,
+    "layer1BypassMs": 0.01,
     "layer1BypassReason": "No active screen-share detected in meeting window (0 ms bypass).",
     "stats": {
       "framesReceived": 7,

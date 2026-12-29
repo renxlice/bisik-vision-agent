@@ -295,7 +295,7 @@ function renderMetrics(latestContext) {
   if (corrections.length > 0) {
     clearNode(els.correctionsBox);
     const strong = document.createElement("strong");
-    strong.textContent = "Crop-zoom recovery: ";
+    strong.textContent = "Corrections & recovery: ";
     els.correctionsBox.appendChild(strong);
     els.correctionsBox.appendChild(document.createTextNode(corrections.join(" ")));
     els.correctionsBox.hidden = false;

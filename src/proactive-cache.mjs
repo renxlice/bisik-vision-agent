@@ -14,9 +14,12 @@ import {
   checkScreenShareGate,
   computeFrameHash,
   crossCheckAgainstDocument,
+  normalizeLabel,
+  parseNumericValue,
   validateImageBuffer,
 } from "./frame-gate.mjs";
 import { BoundedSemaphore, CircuitBreaker } from "./resilience.mjs";
+import { sanitizeUntrustedVisualText } from "./security.mjs";
 import { inspectSlideWithVisionPsy } from "./visionpsy-client.mjs";
 
 const DEFAULT_MAX_HISTORY = 20;
@@ -78,6 +81,80 @@ export class ProactiveSlideCache {
     return {
       ok: true,
       documentLength: this.referenceDocument.length,
+    };
+  }
+
+  /**
+   * Human-in-the-loop correction for tricky/blurry frames.
+   * Updates the cached metric cleanly, logs an auditable correction note,
+   * and re-evaluates document contradictions in 0 ms without re-running VisionPsy2.
+   */
+  applyHumanCorrection({ label, correctedValue, reason = "User verified against source screen" } = {}) {
+    if (!this.latest || !this.latest.finalParsed?.hasVisualData) {
+      const err = new Error("No active visual slide available to correct.");
+      err.statusCode = 409;
+      throw err;
+    }
+    const cleanLabel = sanitizeUntrustedVisualText(label, 120).text;
+    const cleanVal = sanitizeUntrustedVisualText(correctedValue, 64).text;
+    const cleanReason = sanitizeUntrustedVisualText(reason, 160).text;
+    if (!cleanLabel || !cleanVal) {
+      const err = new Error("Both label and correctedValue are required.");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const parsedNum = parseNumericValue(cleanVal);
+    const normTarget = normalizeLabel(cleanLabel);
+    const existingMetrics = [...this.latest.finalParsed.metrics];
+    const idx = existingMetrics.findIndex((m) => normalizeLabel(m.label) === normTarget);
+
+    let auditNote;
+    if (idx >= 0) {
+      const prevVal = existingMetrics[idx].value;
+      existingMetrics[idx] = {
+        ...existingMetrics[idx],
+        value: cleanVal,
+        numeric: parsedNum.numeric,
+        unit: parsedNum.unit,
+        note: "Human-verified override",
+        noteReliable: true,
+        humanCorrected: true,
+      };
+      auditNote = `Human correction on "${existingMetrics[idx].label}": "${prevVal}" -> "${cleanVal}" (${cleanReason}).`;
+    } else {
+      existingMetrics.push({
+        label: cleanLabel,
+        value: cleanVal,
+        numeric: parsedNum.numeric,
+        unit: parsedNum.unit,
+        note: "Human-added metric",
+        noteReliable: true,
+        humanCorrected: true,
+      });
+      auditNote = `Human added missed metric "${cleanLabel}: ${cleanVal}" (${cleanReason}).`;
+    }
+
+    const updatedParsed = {
+      ...this.latest.finalParsed,
+      metrics: existingMetrics,
+    };
+    const updatedCrossCheck = crossCheckAgainstDocument(updatedParsed, this.referenceDocument);
+    const updatedCorrections = [...(this.latest.corrections || []), auditNote];
+
+    const updatedEntry = {
+      ...this.latest,
+      finalParsed: updatedParsed,
+      crossCheck: updatedCrossCheck,
+      corrections: updatedCorrections,
+    };
+    this._touchLru(updatedEntry.frameHash, updatedEntry);
+    this.latest = updatedEntry;
+
+    return {
+      ok: true,
+      auditNote,
+      latestContext: this.getLatestContext(),
     };
   }
 
@@ -332,7 +409,12 @@ export class ProactiveSlideCache {
 
     const fp = this.latest.finalParsed;
     const cc = this.latest.crossCheck || { matches: [], contradictions: [], unmatchedVisual: [] };
-    const metricLines = fp.metrics.map((m) => `- ${m.label}: ${m.value}${m.note ? ` (${m.note})` : ""}`);
+    const metricLines = fp.metrics.map((m) => {
+      if (!m.note) return `- ${m.label}: ${m.value}`;
+      // Quarantine low-contrast footnotes on blurry frames so garbled micro-OCR never misleads Q&A
+      const noteTag = m.noteReliable === false ? " [low-contrast footnote unverified]" : ` (${m.note})`;
+      return `- ${m.label}: ${m.value}${noteTag}`;
+    });
     const alertLines = cc.contradictions.map(
       (c) => `[CONTRADICTION] Screen shows ${c.label} = ${c.screenValue}, verified report = ${c.documentValue} (${c.delta}).`
     );

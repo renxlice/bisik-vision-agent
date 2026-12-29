@@ -317,6 +317,18 @@ export async function createAgentServer({
         return sendJson(res, 200, { ...status, latestContext: activeCache.getLatestContext() });
       }
 
+      // Human-in-the-loop override for tricky/blurry slides (0 ms contradiction re-check!)
+      if (pathname === "/api/correct" && req.method === "POST") {
+        if (!requireAuth()) return sendJson(res, 401, { error: "Missing or invalid session token." });
+        const body = await readJsonBody(req, 32 * 1024);
+        const out = activeCache.applyHumanCorrection({
+          label: body.label,
+          correctedValue: body.correctedValue,
+          reason: body.reason,
+        });
+        return sendJson(res, 200, out);
+      }
+
       if (pathname === "/api/inspect-example" && req.method === "POST") {
         if (!requireAuth()) return sendJson(res, 401, { error: "Missing or invalid session token." });
         const body = await readJsonBody(req, 64 * 1024);
