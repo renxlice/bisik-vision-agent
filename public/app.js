@@ -13,6 +13,7 @@ const state = {
 
 const els = {
   serverPill: document.getElementById("server-pill"),
+  serverPillText: document.getElementById("server-pill-text"),
   lookupPill: document.getElementById("lookup-pill"),
   exampleList: document.getElementById("example-list"),
   toggleShare: document.getElementById("toggle-share-active"),
@@ -81,7 +82,7 @@ function renderExamples() {
 function updateStats(stats) {
   if (!stats) return;
   els.statsSummary.textContent =
-    `Frames: ${stats.framesReceived} · VisionPsy2 calls: ${stats.visionCalls} · Cache hits: ${stats.cacheHits} · Gate skips: ${stats.gateSkips}`;
+    `Frames ${stats.framesReceived} · VisionPsy2 ${stats.visionCalls} · Cache hits ${stats.cacheHits} · Gate skips ${stats.gateSkips}`;
 }
 
 function renderAlerts(result, latestContext) {
@@ -163,7 +164,7 @@ function renderMetrics(latestContext) {
 
     const thead = document.createElement("thead");
     const hr = document.createElement("tr");
-    for (const h of ["Metric", "On Screen", "Verified Report", "Check"]) {
+    for (const h of ["Metric", "On screen", "Verified report", "Check"]) {
       const th = document.createElement("th");
       th.textContent = h;
       hr.appendChild(th);
@@ -353,14 +354,14 @@ async function runUpload(dataUrl, label, forceRefresh) {
 
 function updateHealthPill(visionServer, circuit) {
   if (visionServer?.ok) {
-    els.serverPill.className = "pill pill-ok";
-    els.serverPill.textContent = `VisionPsy2-850M Ready (${visionServer.latencyMs} ms)`;
+    els.serverPill.className = "meta-status is-ok";
+    els.serverPillText.textContent = `VisionPsy2-850M ready (${visionServer.latencyMs} ms)`;
   } else if (circuit?.state === "OPEN") {
-    els.serverPill.className = "pill pill-warn";
-    els.serverPill.textContent = "Self-Healing: Circuit OPEN (auto-recovering…)";
+    els.serverPill.className = "meta-status is-warn";
+    els.serverPillText.textContent = "Self-healing: circuit open";
   } else {
-    els.serverPill.className = "pill pill-warn";
-    els.serverPill.textContent = "VisionPsy2 offline (auto-polling recovery…)";
+    els.serverPill.className = "meta-status is-warn";
+    els.serverPillText.textContent = "VisionPsy2 offline (auto-polling)";
   }
 }
 
@@ -391,8 +392,8 @@ async function bootstrap() {
     }
     setInterval(pollHealth, 10000);
   } catch (err) {
-    els.serverPill.className = "pill pill-warn";
-    els.serverPill.textContent = `Bootstrap error: ${err.message}`;
+    els.serverPill.className = "meta-status is-warn";
+    els.serverPillText.textContent = `Bootstrap error: ${err.message}`;
   }
 }
 
