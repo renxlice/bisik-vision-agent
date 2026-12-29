@@ -4,5 +4,6 @@ runtime/
 .env
 *.gguf
 *.log
+*.mp4
 .DS_Store
 Thumbs.db
