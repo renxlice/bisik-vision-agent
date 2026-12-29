@@ -177,12 +177,13 @@ export async function queryVisionPsyLlama(
         const json = await res.json();
         const rawText = json?.choices?.[0]?.message?.content ?? "";
         const usage = json?.usage ?? null;
+        const cleanModel = json?.model ? path.basename(String(json.model)).replace(/\.gguf$/i, "") : model;
 
         return {
           rawText,
           elapsedMs,
           usage,
-          modelUsed: json?.model || model,
+          modelUsed: cleanModel,
           imageMeta: validation,
         };
       } finally {

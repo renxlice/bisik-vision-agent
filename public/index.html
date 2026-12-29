@@ -3,147 +3,159 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Bisik Vision Agent — Local Screen-Vision Companion</title>
+  <title>Bisik. Vision Agent — On-Device Meeting Screen Reader</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand-group">
-      <h1 class="brand-title">Bisik<span class="brand-dot">.</span> <span class="brand-sub-title">Vision Agent</span></h1>
-      <span class="brand-sep" aria-hidden="true"></span>
-      <p class="brand-sub">On-device meeting slide reader via QVAC VisionPsy2-850M · 0 bytes uploaded</p>
-    </div>
-    <div class="status-strip" aria-live="polite">
-      <span id="server-pill" class="meta-status meta-muted">
+  <div class="app-shell">
+    <!-- Quiet 252px Native Desktop Sidebar (Linear / Ember craft) -->
+    <aside class="sidebar">
+      <div class="brand-row">
+        <div class="brand-lockup">
+          <span class="brand-word">Bisik<span class="brand-dot">.</span></span>
+          <span class="brand-tag">Vision</span>
+        </div>
+        <span class="loopback-tag" title="Loopback only — zero bytes leave device">127.0.0.1</span>
+      </div>
+
+      <div id="server-pill" class="engine-status is-muted" aria-live="polite">
         <span class="status-dot" aria-hidden="true"></span>
-        <span id="server-pill-text">Checking local VisionPsy2</span>
-      </span>
-      <span class="meta-divider" aria-hidden="true"></span>
-      <span id="lookup-pill" class="meta-mono">Answer lookup —</span>
-      <span class="meta-divider" aria-hidden="true"></span>
-      <span class="meta-mono">127.0.0.1 only</span>
-    </div>
-  </header>
+        <span id="server-pill-text">Checking VisionPsy2</span>
+      </div>
 
-  <main class="workbench">
-    <aside class="rail">
-      <section class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Meeting screen frames</h2>
-          <label class="toggle-inline">
+      <div class="nav-section">
+        <div class="nav-label">Scenarios</div>
+        <div id="example-list" class="nav-list"></div>
+      </div>
+
+      <div class="nav-section">
+        <div class="nav-label">Screen gate</div>
+        <label class="switch-row" for="toggle-share-active">
+          <span class="switch-copy">Share-screen active</span>
+          <span class="switch-control">
             <input type="checkbox" id="toggle-share-active" checked />
-            <span>Share-screen active</span>
-          </label>
-        </div>
-        <p class="panel-hint">
-          Inspect the three reproducible Track 01 cases locally, or turn off Share-screen active to test the 0 ms Layer 1 bypass.
-        </p>
-        <div id="example-list" class="example-list"></div>
+            <span class="switch-track" aria-hidden="true"></span>
+          </span>
+        </label>
 
-        <div class="upload-zone" id="upload-zone">
-          <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp" hidden />
-          <button type="button" id="upload-btn" class="btn btn-primary">Upload local screenshot</button>
-          <span class="upload-meta">PNG, JPG, WebP · Magic-byte verified · 8 MB max</span>
-        </div>
-      </section>
+        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp" hidden />
+        <button type="button" id="upload-btn" class="sidebar-action">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>Upload screenshot</span>
+        </button>
+      </div>
 
-      <section class="panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Verified local report</h2>
-          <button type="button" id="save-doc-btn" class="btn btn-quiet">Re-check (0 ms)</button>
+      <div class="nav-section nav-section-grow">
+        <div class="nav-head-row">
+          <span class="nav-label">Verified report</span>
+          <button type="button" id="save-doc-btn" class="text-btn">Re-check</button>
         </div>
-        <p class="panel-hint">
-          Numbers extracted from shared slides are checked deterministically against this local document.
-        </p>
-        <textarea id="ref-doc" class="doc-input" rows="11" spellcheck="false" aria-label="Verified local reference document"></textarea>
+        <textarea id="ref-doc" class="doc-input" rows="8" spellcheck="false" aria-label="Verified local reference document"></textarea>
         <div id="doc-status" class="doc-status"></div>
-      </section>
+      </div>
+
+      <div class="sidebar-footer">
+        <span id="stats-summary" class="footer-mono">0 frames · 0 cache hits</span>
+      </div>
     </aside>
 
-    <section class="stage">
-      <div class="panel preview-panel">
-        <div class="panel-head">
-          <div>
-            <h2 id="active-title" class="panel-title">Select a meeting frame</h2>
-            <p id="active-subtitle" class="panel-hint panel-hint-tight">Choose Case 1, Case 2, or Case 3 on the left to run VisionPsy2-850M locally</p>
-          </div>
-          <div class="stage-actions">
-            <button type="button" id="recheck-cache-btn" class="btn btn-quiet" disabled>Test 0 ms cache hit</button>
-            <button type="button" id="force-refresh-btn" class="btn btn-quiet" disabled>Re-run VisionPsy2</button>
-          </div>
+    <!-- Main Precision Inspector Workspace -->
+    <main class="workspace">
+      <header class="workspace-bar">
+        <div class="workspace-title-group">
+          <h1 id="active-title" class="workspace-title">Select a meeting scenario</h1>
+          <span id="active-subtitle" class="workspace-sub">QVAC VisionPsy2-850M runs locally in the background with 0 ms Q&amp;A blocking</span>
         </div>
-
-        <div class="preview-frame" id="preview-frame">
-          <img id="preview-img" alt="Selected meeting screenshot preview" hidden />
-          <div id="preview-empty" class="preview-empty">
-            Select a test frame or upload a slide screenshot to run local VisionPsy2-850M inference
-          </div>
-          <div id="loading-overlay" class="loading-overlay" hidden>
-            <div class="spinner" aria-hidden="true"></div>
-            <span id="loading-text">Running local VisionPsy2-850M on 127.0.0.1</span>
-          </div>
+        <div class="workspace-actions">
+          <span id="lookup-pill" class="lookup-badge">Lookup —</span>
+          <button type="button" id="recheck-cache-btn" class="btn" disabled>Test 0 ms cache</button>
+          <button type="button" id="force-refresh-btn" class="btn btn-subtle" disabled>Re-run</button>
         </div>
+      </header>
 
-        <div class="telemetry-row" id="telemetry-row">
-          <div class="metric-chip">
-            <span class="chip-label">Status</span>
-            <strong id="t-status" class="chip-val">—</strong>
+      <div class="stage-grid">
+        <!-- Left Focal Moment (58%): Live Meeting Frame + Quiet Telemetry -->
+        <section class="viewport-col">
+          <div class="preview-shell">
+            <div class="preview-chrome">
+              <span class="chrome-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+              <span id="viewport-caption" class="chrome-caption">Live meeting capture · 0 bytes uploaded</span>
+              <span id="model-tag" class="chrome-mono">VisionPsy2-850M</span>
+            </div>
+            <div class="preview-frame" id="preview-frame">
+              <img id="preview-img" alt="Selected meeting screenshot preview" hidden />
+              <div id="preview-empty" class="preview-empty">
+                Choose a scenario in the sidebar or upload a screenshot to inspect locally
+              </div>
+              <div id="loading-overlay" class="loading-overlay" hidden>
+                <div class="scan-line" aria-hidden="true"></div>
+                <div class="loading-pill">
+                  <span class="spinner" aria-hidden="true"></span>
+                  <span id="loading-text">Inspecting locally with VisionPsy2-850M</span>
+                </div>
+              </div>
+            </div>
           </div>
-          <div class="metric-chip">
-            <span class="chip-label">Background VisionPsy2</span>
-            <strong id="t-vision-ms" class="chip-val">—</strong>
-          </div>
-          <div class="metric-chip metric-chip-key">
-            <span class="chip-label">Answer-path lookup</span>
-            <strong id="t-lookup-ms" class="chip-val accent-ok">—</strong>
-          </div>
-          <div class="metric-chip">
-            <span class="chip-label">Confidence</span>
-            <strong id="t-confidence" class="chip-val">—</strong>
-          </div>
-          <div class="metric-chip">
-            <span class="chip-label">Source</span>
-            <strong id="t-source" class="chip-val">—</strong>
-          </div>
-        </div>
-      </div>
 
-      <div id="alerts-area" class="alerts-area" hidden></div>
-
-      <div class="output-grid">
-        <section class="panel">
-          <div class="panel-head">
-            <h3 class="panel-title">Screen metrics vs verified report</h3>
+          <div class="telemetry-strip" id="telemetry-row">
+            <div class="stat-cell">
+              <span class="stat-label">Status</span>
+              <strong id="t-status" class="stat-val">—</strong>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-label">Background scan</span>
+              <strong id="t-vision-ms" class="stat-val">—</strong>
+            </div>
+            <div class="stat-cell stat-cell-hero">
+              <span class="stat-label">Answer-path lookup</span>
+              <strong id="t-lookup-ms" class="stat-val stat-ok">—</strong>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-label">Confidence</span>
+              <strong id="t-confidence" class="stat-val">—</strong>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-label">Source</span>
+              <strong id="t-source" class="stat-val">—</strong>
+            </div>
           </div>
-          <div id="metrics-container" class="metrics-container">
-            <p class="empty-copy">No metrics extracted yet</p>
-          </div>
-          <div id="corrections-box" class="corrections-box" hidden></div>
         </section>
 
-        <section class="panel">
-          <div class="panel-head">
-            <h3 class="panel-title">Desktop bridge context</h3>
-            <span class="mono-tag">GET /api/context · 0 ms</span>
+        <!-- Right Inspector (42%): Clean Tabbed Verification / Bridge / Raw Audit -->
+        <section class="inspector-col">
+          <div class="inspector-tabs" role="tablist">
+            <button type="button" class="tab-btn active" data-tab="verify" role="tab" aria-selected="true">Verification</button>
+            <button type="button" class="tab-btn" data-tab="bridge" role="tab" aria-selected="false">Bridge API</button>
+            <button type="button" class="tab-btn" data-tab="raw" role="tab" aria-selected="false">Raw JSON</button>
           </div>
-          <pre id="context-output" class="code-box">Waiting for frame</pre>
+
+          <div class="tab-pane active" id="pane-verify" role="tabpanel">
+            <div id="alerts-area" class="alerts-area" hidden></div>
+            <div id="metrics-container" class="metrics-container">
+              <p class="empty-copy">Run any scenario to compare on-screen numbers against your verified local report.</p>
+            </div>
+            <div id="corrections-box" class="corrections-box" hidden></div>
+          </div>
+
+          <div class="tab-pane" id="pane-bridge" role="tabpanel" hidden>
+            <div class="pane-meta">
+              <span>Local desktop bridge</span>
+              <span class="chrome-mono">GET /api/context · O(1) RAM</span>
+            </div>
+            <pre id="context-output" class="code-box">Waiting for frame</pre>
+          </div>
+
+          <div class="tab-pane" id="pane-raw" role="tabpanel" hidden>
+            <div class="pane-meta">
+              <span>Verbatim VisionPsy2-850M output</span>
+              <span class="chrome-mono">enable_thinking=false</span>
+            </div>
+            <pre id="raw-output" class="code-box">No model output yet</pre>
+          </div>
         </section>
       </div>
-
-      <section class="panel">
-        <div class="panel-head">
-          <h3 class="panel-title">Verbatim raw VisionPsy2-850M output</h3>
-          <span id="model-tag" class="mono-tag">qvac/VisionPsy2-850M</span>
-        </div>
-        <pre id="raw-output" class="code-box raw-box">No model output yet</pre>
-      </section>
-    </section>
-  </main>
-
-  <footer class="footer">
-    <span>Bisik. Vision Agent · Local MIT sidecar · Track 01 Everyday Apps</span>
-    <span id="stats-summary" class="footer-stats">Frames 0 · VisionPsy2 0 · Cache hits 0 · Gate skips 0</span>
-  </footer>
+    </main>
+  </div>
 
   <script type="module" src="/app.js"></script>
 </body>

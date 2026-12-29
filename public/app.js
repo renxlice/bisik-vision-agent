@@ -1,5 +1,6 @@
 /**
- * Bisik Vision Agent Workbench UI — 100% safe DOM creation (zero raw innerHTML).
+ * Bisik. Vision Agent Workbench UI Controller — 100% safe DOM APIs (zero raw innerHTML).
+ * Clean tabbed inspector, compact deduped warnings, auto-reconnect health polling.
  */
 
 const state = {
@@ -9,6 +10,12 @@ const state = {
   lastUploadedDataUrl: null,
   lastUploadedLabel: null,
   busy: false,
+};
+
+const SCENARIO_META = {
+  case1: { short: "Slide contradiction", tag: "01", icon: "table" },
+  case2: { short: "Webcam grid only", tag: "02", icon: "users" },
+  case3: { short: "Blurry & cropped", tag: "03", icon: "scan" },
 };
 
 const els = {
@@ -24,6 +31,7 @@ const els = {
   docStatus: document.getElementById("doc-status"),
   activeTitle: document.getElementById("active-title"),
   activeSubtitle: document.getElementById("active-subtitle"),
+  viewportCaption: document.getElementById("viewport-caption"),
   recheckCacheBtn: document.getElementById("recheck-cache-btn"),
   forceRefreshBtn: document.getElementById("force-refresh-btn"),
   previewImg: document.getElementById("preview-img"),
@@ -42,13 +50,73 @@ const els = {
   rawOutput: document.getElementById("raw-output"),
   modelTag: document.getElementById("model-tag"),
   statsSummary: document.getElementById("stats-summary"),
+  tabButtons: Array.from(document.querySelectorAll(".tab-btn")),
+  panes: {
+    verify: document.getElementById("pane-verify"),
+    bridge: document.getElementById("pane-bridge"),
+    raw: document.getElementById("pane-raw"),
+  },
 };
 
 function clearNode(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
 }
 
-function setBusy(isBusy, label = "Running local VisionPsy2-850M on 127.0.0.1…") {
+function createLineIcon(kind) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "ico");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.6");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+
+  const add = (tag, attrs) => {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.appendChild(el);
+  };
+
+  if (kind === "table") {
+    add("rect", { x: "3", y: "4", width: "18", height: "16", rx: "2" });
+    add("line", { x1: "3", y1: "10", x2: "21", y2: "10" });
+    add("line", { x1: "9", y1: "10", x2: "9", y2: "20" });
+  } else if (kind === "users") {
+    add("rect", { x: "3", y: "4", width: "8", height: "7", rx: "1.5" });
+    add("rect", { x: "13", y: "4", width: "8", height: "7", rx: "1.5" });
+    add("rect", { x: "3", y: "13", width: "8", height: "7", rx: "1.5" });
+    add("rect", { x: "13", y: "13", width: "8", height: "7", rx: "1.5" });
+  } else {
+    add("path", { d: "M4 8V5a1 1 0 0 1 1-1h3" });
+    add("path", { d: "M20 8V5a1 1 0 0 0-1-1h-3" });
+    add("path", { d: "M4 16v3a1 1 0 0 0 1 1h3" });
+    add("path", { d: "M20 16v3a1 1 0 0 1-1 1h-3" });
+    add("circle", { cx: "12", cy: "12", r: "3" });
+  }
+  return svg;
+}
+
+function selectTab(tabKey) {
+  for (const btn of els.tabButtons) {
+    const active = btn.dataset.tab === tabKey;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", String(active));
+  }
+  for (const [k, pane] of Object.entries(els.panes)) {
+    const active = k === tabKey;
+    pane.hidden = !active;
+    pane.classList.toggle("active", active);
+  }
+}
+
+for (const btn of els.tabButtons) {
+  btn.addEventListener("click", () => selectTab(btn.dataset.tab));
+}
+
+function setBusy(isBusy, label = "Inspecting locally with VisionPsy2-850M") {
   state.busy = isBusy;
   els.loadingText.textContent = label;
   els.loadingOverlay.hidden = !isBusy;
@@ -59,21 +127,26 @@ function setBusy(isBusy, label = "Running local VisionPsy2-850M on 127.0.0.1…"
 function renderExamples() {
   clearNode(els.exampleList);
   for (const ex of state.examples) {
+    const meta = SCENARIO_META[ex.id] || { short: ex.title, tag: "", icon: "table" };
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "example-card" + (state.activeExampleId === ex.id ? " active" : "");
+    btn.className = "nav-item" + (state.activeExampleId === ex.id ? " active" : "");
     btn.dataset.id = ex.id;
 
-    const title = document.createElement("span");
-    title.className = "example-card-title";
-    title.textContent = ex.title;
+    btn.appendChild(createLineIcon(meta.icon));
 
-    const desc = document.createElement("span");
-    desc.className = "example-card-desc";
-    desc.textContent = ex.description;
+    const label = document.createElement("span");
+    label.className = "nav-item-text";
+    label.textContent = meta.short;
+    btn.appendChild(label);
 
-    btn.appendChild(title);
-    btn.appendChild(desc);
+    if (meta.tag) {
+      const badge = document.createElement("span");
+      badge.className = "nav-badge";
+      badge.textContent = meta.tag;
+      btn.appendChild(badge);
+    }
+
     btn.addEventListener("click", () => runExample(ex.id, false));
     els.exampleList.appendChild(btn);
   }
@@ -81,8 +154,7 @@ function renderExamples() {
 
 function updateStats(stats) {
   if (!stats) return;
-  els.statsSummary.textContent =
-    `Frames ${stats.framesReceived} · VisionPsy2 ${stats.visionCalls} · Cache hits ${stats.cacheHits} · Gate skips ${stats.gateSkips}`;
+  els.statsSummary.textContent = `${stats.framesReceived} frames · ${stats.cacheHits} cached · ${stats.gateSkips} bypassed`;
 }
 
 function renderAlerts(result, latestContext) {
@@ -92,38 +164,39 @@ function renderAlerts(result, latestContext) {
   if (result?.source === "gate_bypass") {
     cards.push({
       kind: "ok",
-      title: "Layer 1 Smart Vision Gate — 0 ms Bypass",
-      body: result.gateReason || "No active share-screen detected. Skipped VisionPsy2 completely (0% compute).",
+      title: "Layer 1 gate · 0 ms bypass",
+      body: result.gateReason || "No active share-screen detected. VisionPsy2 skipped at 0% compute.",
     });
   } else if (result?.source === "degraded_fallback") {
     cards.push({
       kind: "warn",
-      title: "Self-Healing Degraded Fallback Active",
-      body: result.degradedReason || "Local VisionPsy2 is recovering; continuing on cached/audio path without crashing.",
+      title: "Self-healing degraded fallback",
+      body: result.degradedReason || "Local VisionPsy2 is recovering; continuing on cached/audio path.",
     });
   } else if (result?.finalParsed?.status === "NO_VISUAL_DATA") {
     cards.push({
       kind: "ok",
-      title: "Layer 2 Relevance Gate — NO_VISUAL_DATA",
-      body: "VisionPsy2 confirmed only webcam/participant tiles are visible (no slide, chart, or document). Zero hallucinated visual context injected.",
+      title: "Layer 2 gate · NO_VISUAL_DATA",
+      body: "Only webcam tiles detected (no slide, chart, or table). Zero hallucinated metrics injected.",
     });
   }
 
-  const contradictions = latestContext?.contradictions || [];
-  for (const c of contradictions) {
+  for (const c of latestContext?.contradictions || []) {
     cards.push({
       kind: "danger",
-      title: `Contradiction Alert: ${c.label} (${c.delta})`,
-      body: c.guidance,
+      title: `Contradiction · ${c.label} (${c.delta})`,
+      body: `Screen shows ${c.screenValue} vs. verified report ${c.documentValue}. Cite your local report.`,
     });
   }
 
+  // Collapse multiple quality warnings into ONE concise callout (zero noisy warning spam!)
   const warnings = latestContext?.warnings || result?.finalParsed?.warnings || [];
-  for (const w of warnings) {
+  if (warnings.length > 0) {
+    const primary = warnings.find((w) => /Laplacian/i.test(w)) || warnings[0];
     cards.push({
       kind: "warn",
-      title: "Frame Quality / Uncertainty Warning",
-      body: w,
+      title: "Frame quality warning · Confidence lowered",
+      body: primary,
     });
   }
 
@@ -155,7 +228,7 @@ function renderMetrics(latestContext) {
     p.className = "empty-copy";
     p.textContent =
       latestContext?.status === "NO_VISUAL_DATA"
-        ? "No slide metrics present (webcam-only meeting frame cleanly filtered)."
+        ? "No slide metrics present (webcam-only frame cleanly filtered)."
         : "No numerical metrics extracted for this frame.";
     els.metricsContainer.appendChild(p);
   } else {
@@ -164,7 +237,7 @@ function renderMetrics(latestContext) {
 
     const thead = document.createElement("thead");
     const hr = document.createElement("tr");
-    for (const h of ["Metric", "On screen", "Verified report", "Check"]) {
+    for (const h of ["Metric", "Screen", "Report", "Check"]) {
       const th = document.createElement("th");
       th.textContent = h;
       hr.appendChild(th);
@@ -182,7 +255,10 @@ function renderMetrics(latestContext) {
         (c) => c.screenLabel?.toLowerCase() === m.label.toLowerCase() || c.label.toLowerCase() === m.label.toLowerCase()
       );
       const match = matches.find(
-        (x) => x.screenValue === m.value && (x.label.toLowerCase() === m.label.toLowerCase() || x.label.toLowerCase().includes(m.label.toLowerCase().slice(0, 6)))
+        (x) =>
+          x.screenValue === m.value &&
+          (x.label.toLowerCase() === m.label.toLowerCase() ||
+            x.label.toLowerCase().includes(m.label.toLowerCase().slice(0, 6)))
       );
 
       const tdLabel = document.createElement("td");
@@ -197,12 +273,12 @@ function renderMetrics(latestContext) {
       const tdStatus = document.createElement("td");
       if (diff) {
         tdStatus.className = "badge-diff";
-        tdStatus.textContent = `Mismatch (${diff.delta})`;
+        tdStatus.textContent = diff.delta;
       } else if (match) {
         tdStatus.className = "badge-match";
         tdStatus.textContent = "Verified";
       } else {
-        tdStatus.textContent = m.note || "Screen only";
+        tdStatus.textContent = "Screen only";
       }
 
       tr.appendChild(tdLabel);
@@ -219,7 +295,7 @@ function renderMetrics(latestContext) {
   if (corrections.length > 0) {
     clearNode(els.correctionsBox);
     const strong = document.createElement("strong");
-    strong.textContent = "Crop-Zoom Verification Notes: ";
+    strong.textContent = "Crop-zoom recovery: ";
     els.correctionsBox.appendChild(strong);
     els.correctionsBox.appendChild(document.createTextNode(corrections.join(" ")));
     els.correctionsBox.hidden = false;
@@ -232,34 +308,37 @@ function renderResult(payload) {
   const { result, latestContext } = payload;
   const lookupMs = latestContext?.lookupMs ?? 0;
 
-  els.lookupPill.textContent = `Answer lookup: ${lookupMs} ms`;
+  els.lookupPill.textContent = `Lookup ${lookupMs} ms`;
   els.tLookupMs.textContent = `${lookupMs} ms`;
 
+  if (result?.sharpness) {
+    const s = result.sharpness;
+    els.viewportCaption.textContent = `${s.width}×${s.height} · Laplacian std ${s.lapStd}${s.isBlurry ? " (blur detected)" : " (crisp)"} · 0 bytes uploaded`;
+  }
+
   if (result?.source === "gate_bypass") {
-    els.tStatus.textContent = "BYPASSED";
-    els.tVisionMs.textContent = "0 ms (skipped)";
+    els.tStatus.textContent = "Bypassed";
+    els.tVisionMs.textContent = "0 ms";
     els.tConfidence.textContent = "N/A";
-    els.tSource.textContent = "Layer 1 Gate";
-    els.rawOutput.textContent = "VisionPsy2 was skipped because share-screen is inactive (0% compute).";
+    els.tSource.textContent = "Layer 1 gate";
+    els.rawOutput.textContent = "VisionPsy2 skipped because share-screen is inactive (0% compute).";
   } else if (result?.source === "degraded_fallback") {
-    els.tStatus.textContent = "DEGRADED";
-    els.tVisionMs.textContent = `${result.visionElapsedMs ?? 0} ms (fallback)`;
-    els.tConfidence.textContent = "LOW";
-    els.tSource.textContent = "Self-Healing Fallback";
-    els.rawOutput.textContent = result.degradedReason || "VisionPsy2 temporarily unavailable; self-healing watchdog recovering.";
+    els.tStatus.textContent = "Degraded";
+    els.tVisionMs.textContent = `${result.visionElapsedMs ?? 0} ms`;
+    els.tConfidence.textContent = "Low";
+    els.tSource.textContent = "Auto-heal fallback";
+    els.rawOutput.textContent = result.degradedReason || "Recovering local VisionPsy2.";
   } else {
     const fp = result?.finalParsed || {};
     els.tStatus.textContent = fp.status || "OK";
-    els.tVisionMs.textContent = result?.cacheHit
-      ? `0 ms (cached; orig ${result.visionElapsedMs} ms)`
-      : `${result?.visionElapsedMs ?? 0} ms`;
-    els.tConfidence.textContent = (fp.confidence || "—").toUpperCase();
+    els.tVisionMs.textContent = result?.cacheHit ? "0 ms (cached)" : `${result?.visionElapsedMs ?? 0} ms`;
+    els.tConfidence.textContent = fp.confidence ? fp.confidence[0].toUpperCase() + fp.confidence.slice(1) : "—";
     els.tSource.textContent =
       result?.source === "coalesced_hit"
-        ? "Single-Flight Coalesced"
+        ? "Single-flight"
         : result?.cacheHit
-          ? "Proactive RAM Cache"
-          : "VisionPsy2-850M Live";
+          ? "RAM cache"
+          : "VisionPsy2 live";
     if (result?.modelUsed) els.modelTag.textContent = result.modelUsed;
 
     const rawPieces = [result?.rawModelAnswer || "(empty)"];
@@ -290,7 +369,7 @@ async function runExample(exampleId, forceRefresh) {
   els.previewImg.hidden = false;
   els.previewEmpty.hidden = true;
 
-  setBusy(true, forceRefresh ? "Re-running local VisionPsy2-850M…" : "Inspecting frame locally with VisionPsy2-850M…");
+  setBusy(true, forceRefresh ? "Re-running local VisionPsy2-850M" : "Inspecting frame locally with VisionPsy2-850M");
   try {
     const res = await fetch("/api/inspect-example", {
       method: "POST",
@@ -322,12 +401,12 @@ async function runUpload(dataUrl, label, forceRefresh) {
   renderExamples();
 
   els.activeTitle.textContent = label;
-  els.activeSubtitle.textContent = "Custom local screenshot (never leaves 127.0.0.1).";
+  els.activeSubtitle.textContent = "Custom local screenshot · stays on 127.0.0.1";
   els.previewImg.src = dataUrl;
   els.previewImg.hidden = false;
   els.previewEmpty.hidden = true;
 
-  setBusy(true, "Inspecting uploaded screenshot locally with VisionPsy2-850M…");
+  setBusy(true, "Inspecting uploaded screenshot locally");
   try {
     const res = await fetch("/api/inspect-upload", {
       method: "POST",
@@ -354,14 +433,14 @@ async function runUpload(dataUrl, label, forceRefresh) {
 
 function updateHealthPill(visionServer, circuit) {
   if (visionServer?.ok) {
-    els.serverPill.className = "meta-status is-ok";
-    els.serverPillText.textContent = `VisionPsy2-850M ready (${visionServer.latencyMs} ms)`;
+    els.serverPill.className = "engine-status is-ok";
+    els.serverPillText.textContent = `VisionPsy2 ready (${visionServer.latencyMs} ms)`;
   } else if (circuit?.state === "OPEN") {
-    els.serverPill.className = "meta-status is-warn";
-    els.serverPillText.textContent = "Self-healing: circuit open";
+    els.serverPill.className = "engine-status is-warn";
+    els.serverPillText.textContent = "Self-healing · circuit open";
   } else {
-    els.serverPill.className = "meta-status is-warn";
-    els.serverPillText.textContent = "VisionPsy2 offline (auto-polling)";
+    els.serverPill.className = "engine-status is-warn";
+    els.serverPillText.textContent = "VisionPsy2 offline (polling)";
   }
 }
 
@@ -374,7 +453,7 @@ async function pollHealth() {
     updateHealthPill(data.visionServer, data.circuit);
     if (data.stats) updateStats(data.stats);
   } catch {
-    // Keep UI stable if local agent restarts momentarily
+    // Non-fatal during local restart
   }
 }
 
@@ -392,8 +471,8 @@ async function bootstrap() {
     }
     setInterval(pollHealth, 10000);
   } catch (err) {
-    els.serverPill.className = "meta-status is-warn";
-    els.serverPillText.textContent = `Bootstrap error: ${err.message}`;
+    els.serverPill.className = "engine-status is-warn";
+    els.serverPillText.textContent = `Error: ${err.message}`;
   }
 }
 
@@ -403,9 +482,7 @@ els.fileInput.addEventListener("change", () => {
   if (!file) return;
   const reader = new FileReader();
   reader.onload = () => {
-    if (typeof reader.result === "string") {
-      runUpload(reader.result, file.name, false);
-    }
+    if (typeof reader.result === "string") runUpload(reader.result, file.name, false);
   };
   reader.readAsDataURL(file);
   els.fileInput.value = "";
@@ -422,7 +499,7 @@ els.forceRefreshBtn.addEventListener("click", () => {
 });
 
 els.saveDocBtn.addEventListener("click", async () => {
-  els.docStatus.textContent = "Updating cross-check…";
+  els.docStatus.textContent = "Re-checking…";
   try {
     const res = await fetch("/api/document", {
       method: "POST",
@@ -434,13 +511,13 @@ els.saveDocBtn.addEventListener("click", async () => {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    els.docStatus.textContent = `Reference updated (${data.documentLength} chars) — cross-check refreshed in ${data.latestContext?.lookupMs ?? 0} ms.`;
+    els.docStatus.textContent = `Checked in ${data.latestContext?.lookupMs ?? 0} ms`;
     if (data.latestContext?.hasVisualContext) {
       renderMetrics(data.latestContext);
       els.contextOutput.textContent = data.latestContext.contextBlock;
     }
   } catch (err) {
-    els.docStatus.textContent = `Update failed: ${err.message}`;
+    els.docStatus.textContent = `Failed: ${err.message}`;
   }
 });
 
